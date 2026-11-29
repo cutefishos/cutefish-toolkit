@@ -35,6 +35,7 @@
 #include "modules/skshaper/include/SkShaper_harfbuzz.h"
 #include "modules/skunicode/include/SkUnicode.h"
 
+#include "base/strings.h"
 #include "ui/application.h"
 #include "ui/font_fallback.h"
 #include "ui/painter.h"
@@ -944,9 +945,7 @@ static std::vector<FontFamily> listFamilies(const std::string& only)
     // Families are found without regard to case: one entry, the first name.
     std::map<std::string, FontFamily> families;
     const auto registerFamily = [&families](const std::string& name, bool fixed) {
-        std::string key = name;
-        for (char& c : key)
-            c = char(std::tolower(static_cast<unsigned char>(c)));
+        const std::string key = base::strings::toAsciiLower(name);
         auto [it, added] = families.try_emplace(key, FontFamily{name, fixed});
         it->second.fixedPitch = fixed;
     };

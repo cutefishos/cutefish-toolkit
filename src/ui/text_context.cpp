@@ -10,7 +10,6 @@
 #include <functional>
 #include <map>
 #include <mutex>
-#include <strings.h>
 #include <tuple>
 #include <fontconfig/fontconfig.h>
 #include <vector>
@@ -25,6 +24,7 @@
 #include "modules/skparagraph/include/FontCollection.h"
 #include "modules/skunicode/include/SkUnicode_icu.h"
 
+#include "base/strings.h"
 #include "ui/line_break_unicode.h"
 #include "ui/text_configuration.h"
 #include "ui/theme.h"
@@ -76,7 +76,7 @@ private:
 
 static bool sameFamily(const SkString& a, const char* b)
 {
-    return strcasecmp(a.c_str(), b) == 0;
+    return base::strings::equalsIgnoreAsciiCase(a.c_str(), b);
 }
 
 struct StyleRange
@@ -370,7 +370,7 @@ private:
             FcChar8* first = nullptr;
             FcChar8* file = nullptr;
             if (FcPatternGetString(font, FC_FAMILY, 0, &first) != FcResultMatch
-                || strcasecmp(reinterpret_cast<const char*>(first), family.c_str()) != 0
+                || !base::strings::equalsIgnoreAsciiCase(reinterpret_cast<const char*>(first), family)
                 || FcPatternGetString(font, FC_FILE, 0, &file) != FcResultMatch)
                 continue;
             list.push_back({styleFromPattern(font), reinterpret_cast<const char*>(first),

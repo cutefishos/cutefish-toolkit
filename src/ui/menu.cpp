@@ -11,6 +11,7 @@
 #include <string>
 
 #include "base/event_loop.h"
+#include "base/strings.h"
 #include "ui/application.h"
 #include "ui/embedded_window.h"
 #include "ui/icon.h"
@@ -54,13 +55,9 @@ static constexpr double kIndicatorMinimumLength = 24;
 // Letters typed within this long of each other make up one search.
 static constexpr std::chrono::milliseconds kSearchTimeout{1000};
 
-static std::string lowered(const std::string& text)
+static std::string folded(const std::string& text)
 {
-    std::string result = text;
-    std::transform(result.begin(), result.end(), result.begin(), [](unsigned char c) {
-        return char(std::tolower(c));
-    });
-    return result;
+    return base::strings::toUpper(text);
 }
 
 // The rows, in a ScrollView of the surface: MenuItems and MenuSeparators in
@@ -595,7 +592,7 @@ private:
     // letter again steps through the rows starting with it.
     void search(const std::string& typed)
     {
-        m_search += lowered(typed);
+        m_search += folded(typed);
         auto& loop = Application::instance()->loop();
         if (m_searchTimer)
             loop.stopTimer(m_searchTimer);
@@ -612,7 +609,7 @@ private:
         const int count = int(m_rows.size());
         for (int i = 0; i < count; ++i) {
             const int row = (first + i) % count;
-            if (selectable(row) && lowered(m_menu->m_items[m_rows[size_t(row)].index].text).starts_with(prefix)) {
+            if (selectable(row) && folded(m_menu->m_items[m_rows[size_t(row)].index].text).starts_with(prefix)) {
                 setHighlight(row);
                 return;
             }

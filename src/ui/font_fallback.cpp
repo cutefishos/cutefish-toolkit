@@ -11,6 +11,7 @@
 #include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/FontCollection.h"
 
+#include "base/strings.h"
 #include "ui/application.h"
 #include "ui/text_context.h"
 
@@ -20,11 +21,9 @@ namespace cutefish::ui {
 // session, such as a terminal's, may go through any number of them.
 static constexpr size_t kMaximumFound = 65536;
 
-static std::string folded(std::string text)
+static std::string folded(std::string_view text)
 {
-    for (char& c : text)
-        c = char(std::tolower(static_cast<unsigned char>(c)));
-    return text;
+    return base::strings::toAsciiLower(text);
 }
 
 FontFallback::FontFallback(std::string family, SkFontStyle style)

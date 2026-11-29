@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "base/strings.h"
 #include "ui/gif_decoder.h"
 
 namespace cutefish::ui::image_formats {
@@ -259,9 +260,7 @@ bool isTga(std::string_view data, std::string_view path)
         return false;
     if (data.size() >= 26 && data.substr(data.size() - 18, 16) == "TRUEVISION-XFILE")
         return true;
-    std::string lower(path.substr(path.size() >= 4 ? path.size() - 4 : 0));
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](char c) { return char(std::tolower(uint8_t(c))); });
-    return lower == ".tga";
+    return base::strings::endsWith(path, ".tga", base::strings::CaseSensitivity::Insensitive);
 }
 
 RawImage decodeTga(std::string_view data)

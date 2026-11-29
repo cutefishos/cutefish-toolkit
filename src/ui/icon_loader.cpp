@@ -54,6 +54,7 @@
 #include "base/file.h"
 #include "base/locale.h"
 #include "base/paths.h"
+#include "base/strings.h"
 #include "base/thread_pool.h"
 #include "ui/application.h"
 #include "ui/embedded_files.h"
@@ -208,14 +209,14 @@ static std::optional<SkRect> lineBounds(const std::string& data)
         const bool relative = std::islower(static_cast<unsigned char>(command));
         double a = 0;
         double b = 0;
-        switch (std::tolower(static_cast<unsigned char>(command))) {
+        switch (base::strings::toAsciiLower(command)) {
         case 'm':
         case 'l':
             if (!number(a) || !number(b))
                 return std::nullopt;
             x = relative ? x + a : a;
             y = relative ? y + b : b;
-            if (std::tolower(static_cast<unsigned char>(command)) == 'm') {
+            if (base::strings::toAsciiLower(command) == 'm') {
                 startX = x;
                 startY = y;
                 // Further pairs are lines.

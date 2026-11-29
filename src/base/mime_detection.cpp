@@ -17,6 +17,7 @@
 #include "base/file.h"
 #include "base/mime_database.h"
 #include "base/paths.h"
+#include "base/strings.h"
 
 namespace cutefish::base::mime {
 
@@ -333,10 +334,7 @@ struct GlobMatches
 
 static std::string lowered(std::string_view text)
 {
-    std::string result(text);
-    std::transform(result.begin(), result.end(), result.begin(),
-                   [](unsigned char c) { return char(std::tolower(c)); });
-    return result;
+    return strings::toAsciiLower(text);
 }
 
 static GlobMatches matchGlobs(std::string_view fileName)

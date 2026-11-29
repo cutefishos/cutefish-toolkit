@@ -24,12 +24,6 @@ static std::string trimmed(std::string_view text)
     return std::string(text.substr(start, end - start + 1));
 }
 
-static bool equalsIgnoringCase(std::string_view a, std::string_view b)
-{
-    return a.size() == b.size()
-        && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return std::tolower(x) == std::tolower(y); });
-}
-
 static bool startsWith(std::string_view text, std::string_view prefix)
 {
     return text.substr(0, prefix.size()) == prefix;
@@ -91,14 +85,14 @@ static std::string unescapeValue(std::string_view value)
 
 static bool parseBool(const std::string& value)
 {
-    return equalsIgnoringCase(value, "true");
+    return strings::equalsIgnoreAsciiCase(value, "true");
 }
 
 static bool listContainsDesktop(const std::vector<std::string>& list, const std::vector<std::string>& desktops)
 {
     for (const std::string& wanted : list) {
         for (const std::string& current : desktops) {
-            if (equalsIgnoringCase(wanted, current))
+            if (strings::equalsIgnoreAsciiCase(wanted, current))
                 return true;
         }
     }
@@ -339,7 +333,7 @@ std::optional<DesktopEntry> DesktopEntry::parse(const std::string& id, const std
             data.noDisplay = parseBool(valueOf(values, "NoDisplay"));
             data.hidden = parseBool(valueOf(values, "Hidden"));
             data.dbusActivatable = parseBool(valueOf(values, "DBusActivatable"));
-            data.startupNotify = !equalsIgnoringCase(valueOf(values, "StartupNotify"), "false");
+            data.startupNotify = !strings::equalsIgnoreAsciiCase(valueOf(values, "StartupNotify"), "false");
         } else if (startsWith(group, kActionPrefix)) {
             const std::string actionId = group.substr(kActionPrefix.size());
             const auto it = actionValues.find(actionId);

@@ -4,11 +4,11 @@
 #include "base/settings.h"
 
 #include <algorithm>
-#include <cctype>
 #include <charconv>
 #include <cstring>
 
 #include "base/file.h"
+#include "base/strings.h"
 
 namespace cutefish::base {
 
@@ -20,12 +20,6 @@ static bool startsWith(std::string_view text, std::string_view prefix)
 static bool endsWith(std::string_view text, std::string_view suffix)
 {
     return text.size() >= suffix.size() && text.substr(text.size() - suffix.size()) == suffix;
-}
-
-static bool equalsIgnoringCase(std::string_view a, std::string_view b)
-{
-    return a.size() == b.size()
-        && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return std::tolower(x) == std::tolower(y); });
 }
 
 static void appendUtf8(std::string& out, char32_t c)
@@ -503,9 +497,9 @@ static void parseFile(std::string_view contents, std::map<std::string, std::stri
             const size_t close = line.find(']', start);
             const std::string name = trimmed(std::string_view(line).substr(
                 start + 1, close == std::string::npos ? std::string::npos : close - start - 1));
-            if (equalsIgnoringCase(name, "general"))
+            if (strings::equalsIgnoreAsciiCase(name, "general"))
                 section.clear();
-            else if (equalsIgnoringCase(name, "%general"))
+            else if (strings::equalsIgnoreAsciiCase(name, "%general"))
                 section = name.substr(1) + "/";
             else
                 section = unescapeKey(name) + "/";
@@ -542,7 +536,7 @@ static std::string writeFile(const std::map<std::string, std::string>& values)
         const std::string escaped = escapeKey(section);
         if (escaped.empty())
             contents += "[General]\n";
-        else if (equalsIgnoringCase(escaped, "general"))
+        else if (strings::equalsIgnoreAsciiCase(escaped, "general"))
             contents += "[%General]\n";
         else
             contents += "[" + escaped + "]\n";
@@ -662,7 +656,7 @@ bool Settings::boolValue(const std::string& key, bool fallback) const
     if (value.kind != Value::Kind::String)
         return fallback;
     // Any text but empty, "0" and "false" is true.
-    return !(value.string.empty() || value.string == "0" || equalsIgnoringCase(value.string, "false"));
+    return !(value.string.empty() || value.string == "0" || strings::equalsIgnoreAsciiCase(value.string, "false"));
 }
 
 int64_t Settings::intValue(const std::string& key, int64_t fallback) const

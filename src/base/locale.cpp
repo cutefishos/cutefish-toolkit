@@ -409,7 +409,7 @@ static void readUnits(Locale::Data& data)
     for (size_t i = 0; i < 6; ++i) {
         const std::string q = quantifiers[i];
         std::string text = unitText(units.get(), q + "byte");
-        const std::string prefix = q == "kilo" ? "k" : std::string(1, char(std::toupper(q[0])));
+        const std::string prefix = q == "kilo" ? "k" : std::string(1, strings::toAsciiUpper(q[0]));
         if (text.empty()) {
             text = prefix + tail;
         } else if (text.starts_with(prefix)) {
@@ -428,7 +428,7 @@ static void readUnits(Locale::Data& data)
             suffix = "i" + byteText;
     }
     for (size_t i = 0; i < 6; ++i)
-        data.iecUnits[i] = std::string(1, char(std::toupper(quantifiers[i][0]))) + suffix;
+        data.iecUnits[i] = std::string(1, strings::toAsciiUpper(quantifiers[i][0])) + suffix;
 }
 
 // Digit grouping from the default numbering system's decimal pattern.

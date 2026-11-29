@@ -26,6 +26,7 @@
 #include "base/paths.h"
 #include "base/process.h"
 #include "base/signal.h"
+#include "base/strings.h"
 
 namespace cutefish::base::mimeapps {
 
@@ -275,10 +276,8 @@ std::vector<std::string> listPaths()
     std::vector<std::string> desktops = DesktopEntry::currentDesktops();
     std::vector<std::string> result;
     for (const std::string& directory : directories) {
-        for (std::string desktop : desktops) {
-            std::transform(desktop.begin(), desktop.end(), desktop.begin(),
-                           [](unsigned char c) { return char(std::tolower(c)); });
-            const std::string path = directory + "/" + desktop + "-mimeapps.list";
+        for (const std::string& desktop : desktops) {
+            const std::string path = directory + "/" + strings::toAsciiLower(desktop) + "-mimeapps.list";
             if (!contains(result, path))
                 result.push_back(path);
         }
@@ -361,9 +360,7 @@ static std::string listedType(const std::string& mimeType)
     static constexpr std::string_view kSchemeHandler = "x-scheme-handler/";
     if (!mimeType.starts_with(kSchemeHandler))
         return mime::canonicalName(mimeType);
-    std::string type = mimeType;
-    std::transform(type.begin(), type.end(), type.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return type;
+    return strings::toAsciiLower(mimeType);
 }
 
 std::vector<std::string> applications(const std::string& mimeType, const std::vector<std::string>& paths)

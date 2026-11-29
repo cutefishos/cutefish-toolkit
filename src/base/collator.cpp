@@ -4,13 +4,14 @@
 #include "base/collator.h"
 
 #include <algorithm>
-#include <cctype>
 #include <mutex>
 #include <vector>
 
 #include <unicode/ucol.h>
 #include <unicode/utf16.h>
 #include <unicode/utf8.h>
+
+#include "base/strings.h"
 
 namespace cutefish::base {
 
@@ -104,8 +105,8 @@ static int foldedCompare(std::string_view a, std::string_view b, bool caseSensit
         unsigned char x = static_cast<unsigned char>(a[i]);
         unsigned char y = static_cast<unsigned char>(b[i]);
         if (!caseSensitive) {
-            x = static_cast<unsigned char>(std::tolower(x));
-            y = static_cast<unsigned char>(std::tolower(y));
+            x = static_cast<unsigned char>(strings::toAsciiLower(char(x)));
+            y = static_cast<unsigned char>(strings::toAsciiLower(char(y)));
         }
         if (x != y)
             return x < y ? -1 : 1;
@@ -134,12 +135,7 @@ std::string Collator::sortKey(std::string_view text) const
 {
     const UCollator* ucollator = collator();
     if (!ucollator) {
-        std::string key(text);
-        if (!m_caseSensitive) {
-            for (char& c : key)
-                c = char(std::tolower(static_cast<unsigned char>(c)));
-        }
-        return key;
+        return m_caseSensitive ? std::string(text) : strings::toAsciiLower(text);
     }
     // ucol_getSortKey wants UTF-16.
     std::vector<UChar> utf16;
