@@ -245,11 +245,48 @@ static std::optional<SkRect> lineBounds(const std::string& data)
     return bounds;
 }
 
+// Skia's transform parser requires whitespace or commas between numbers, whereas
+// SVG also allows a sign alone (e.g. "translate(-384.57-499.8)").
+static std::string spacedTransforms(std::string svg)
+{
+    for (const char* attribute : {"transform=\"", "transform='", "gradientTransform=\"", "gradientTransform='",
+                                  "patternTransform=\"", "patternTransform='"}) {
+        const size_t length = std::strlen(attribute);
+        for (size_t at = svg.find(attribute); at != std::string::npos;) {
+            if (at > 0 && !std::isspace(static_cast<unsigned char>(svg[at - 1]))) {
+                at = svg.find(attribute, at + length);
+                continue;
+            }
+            const size_t start = at + length;
+            const char quote = attribute[length - 1];
+            const size_t end = svg.find(quote, start);
+            if (end == std::string::npos)
+                break;
+            const std::string value = svg.substr(start, end - start);
+            std::string spaced;
+            spaced.reserve(value.size() + 8);
+            for (size_t i = 0; i < value.size(); ++i) {
+                if ((value[i] == '-' || value[i] == '+') && i > 0
+                    && (std::isdigit(static_cast<unsigned char>(value[i - 1])) || value[i - 1] == '.')) {
+                    spaced += ' ';
+                }
+                spaced += value[i];
+            }
+            if (spaced.size() != value.size())
+                svg.replace(start, value.size(), spaced);
+            at = svg.find(attribute, start + spaced.size() + 1);
+        }
+    }
+    return svg;
+}
+
 // What Skia's SVG renderer leaves out: <style> rules for
 // class selectors, put into each element's style attribute ahead of its own
-// declarations, and base64 data URIs broken over lines.
+// declarations, base64 data URIs broken over lines, and sign-separated
+// transform numbers.
 static std::string prepareSvg(std::string svg)
 {
+    svg = spacedTransforms(std::move(svg));
     for (size_t at = svg.find("data:"); at != std::string::npos; at = svg.find("data:", at + 5)) {
         const size_t end = svg.find_first_of("\"'", at);
         if (end == std::string::npos)
@@ -891,6 +928,14 @@ void IconLoader::reload()
 {
     m_themes.clear();
     m_paths.clear();
+    for (auto it = m_images.begin(); it != m_images.end();) {
+        if (it->first.starts_with("theme:") || it->first.starts_with("pixmap:")) {
+            m_index.erase(it->first);
+            it = m_images.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 std::string IconLoader::themeIconPath(const std::string& name, int size, double scale)
@@ -923,8 +968,8 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
     if (it != m_paths.end())
         return it->second;
 
-    // A missing "a-b-c" falls back to "a-b", then "a"; then /usr/share/pixmaps
-    // is looked in for the name itself.
+    // A missing "a-b-c" falls back to "a-b", then "a"; then unthemed icons in
+    // the icon base directories and /usr/share/pixmaps are checked.
     std::string path;
     bool foreign = false;
     for (std::string candidate = name; !candidate.empty();) {
@@ -934,12 +979,21 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
         const size_t dash = candidate.rfind('-');
         candidate = dash == std::string::npos ? std::string() : candidate.substr(0, dash);
     }
-    for (const char* extension : kExtensions) {
-        if (!path.empty())
-            break;
-        if (std::filesystem::exists("/usr/share/pixmaps/" + name + extension)) {
-            path = "/usr/share/pixmaps/" + name + extension;
-            foreign = true;
+    if (path.empty()) {
+        std::vector<std::string> fallbackDirs = iconBases();
+        fallbackDirs.push_back("/usr/share/pixmaps");
+        std::error_code error;
+        for (const std::string& directory : fallbackDirs) {
+            for (const char* extension : kExtensions) {
+                const std::string candidate = directory + "/" + name + extension;
+                if (std::filesystem::is_regular_file(candidate, error)) {
+                    path = candidate;
+                    foreign = true;
+                    break;
+                }
+            }
+            if (!path.empty())
+                break;
         }
     }
     Resolved resolved{path, {}, {}};

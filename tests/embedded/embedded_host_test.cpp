@@ -17,6 +17,7 @@
 #include <xkbcommon/xkbcommon-keysyms.h>
 
 #include "base/event_loop.h"
+#include "base/paths.h"
 #include "ui/application.h"
 #include "ui/blurred_copy.h"
 #include "ui/bubble_shape.h"
@@ -883,6 +884,48 @@ TEST(EmbeddedHostTest, ThemeIconsTakeAnAbsoluteFile)
     const Bitmap bitmap = themeIconBitmap(path, 48, 2);
     ASSERT_FALSE(bitmap.isNull());
     EXPECT_EQ(bitmap.width(), 96);
+}
+
+TEST(EmbeddedHostTest, SvgSignSeparatedTransformsAndUnthemedIconsReload)
+{
+    const std::filesystem::path iconsDir = std::filesystem::path(cutefish::base::paths::dataHome()) / "icons";
+    std::filesystem::create_directories(iconsDir);
+
+    const std::string name = "cutefish-unthemed-transform-test-" + std::to_string(getpid());
+    const std::filesystem::path svgPath = iconsDir / (name + ".svg");
+    const auto writeSvg = [&](const char* fill) {
+        FILE* file = std::fopen(svgPath.c_str(), "wb");
+        ASSERT_NE(file, nullptr);
+        std::fprintf(file,
+                     "<svg width=\"48\" height=\"48\" xmlns=\"http://www.w3.org/2000/svg\">"
+                     "<g transform=\"translate(-384.57-499.8)\">"
+                     "<rect x=\"384.57\" y=\"499.8\" width=\"48\" height=\"48\" fill=\"%s\"/>"
+                     "</g></svg>",
+                     fill);
+        std::fclose(file);
+    };
+
+    writeSvg("#ff0000");
+    reloadThemeIcons();
+    EXPECT_EQ(themeIconPath(name, 48, 1), svgPath.string());
+    const Bitmap redBitmap = themeIconBitmap(name, 48, 1);
+    ASSERT_FALSE(redBitmap.isNull());
+    const uint32_t redCenter = redBitmap.pixel(24, 24);
+    EXPECT_GT((redCenter >> 16) & 0xff, 200u);
+    EXPECT_LT(redCenter & 0xff, 40u);
+
+    // Replacing the icon and reloading must evict the cached rendered bitmap.
+    writeSvg("#0000ff");
+    reloadThemeIcons();
+    const Bitmap blueBitmap = themeIconBitmap(name, 48, 1);
+    ASSERT_FALSE(blueBitmap.isNull());
+    const uint32_t blueCenter = blueBitmap.pixel(24, 24);
+    EXPECT_GT(blueCenter & 0xff, 200u);
+    EXPECT_LT((blueCenter >> 16) & 0xff, 40u);
+
+    std::error_code error;
+    std::filesystem::remove(svgPath, error);
+    reloadThemeIcons();
 }
 
 TEST(EmbeddedHostTest, PopupAtAsksAboutToShowOnce)
