@@ -177,6 +177,7 @@ add_library(cutefish-toolkit SHARED
     ui/row_combo_box.cpp
     ui/dialog_window.cpp
     ui/drop_down_popup.cpp
+    ui/dated_icon.cpp
     ui/editable_text.cpp
     ui/embedded_gpu.cpp
     ui/embedded_window.cpp
