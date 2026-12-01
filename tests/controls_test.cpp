@@ -704,24 +704,40 @@ TEST(ControlsTest, CalendarIconShowsTheDate)
     const Image image = grab("office-calendar", 64);
     ASSERT_EQ(image.width(), 64);
     int weekday = 0;
+    double weekdayCoverage = 0;
+    double weekdayMoment = 0;
     for (int y = 14; y < 22; ++y) {
         for (int x = 12; x < 52; ++x) {
             const Color pixel = image.pixel(x, y);
             if (pixel.r > 200 && pixel.g < 150)
                 ++weekday;
+            const double ink = std::max(0, pixel.r - pixel.g) / 255.0;
+            weekdayCoverage += ink;
+            weekdayMoment += ink * (x + 0.5);
         }
     }
     EXPECT_GT(weekday, 10);
     EXPECT_LT(weekday, 40 * 8 * 6 / 10);
+    ASSERT_GT(weekdayCoverage, 0);
+    EXPECT_NEAR(weekdayMoment / weekdayCoverage, 32, 0.25);
     int day = 0;
+    double coverage = 0;
+    double moment = 0;
     for (int y = 31; y < 50; ++y) {
         for (int x = 10; x < 54; ++x) {
             if (image.pixel(x, y).r < 120)
                 ++day;
+            const double ink = (255 - image.pixel(x, y).r) / 255.0;
+            coverage += ink;
+            moment += ink * (x + 0.5);
         }
     }
-    EXPECT_GT(day, 30);
+    // A 1, the day with the least ink, still has more.
+    EXPECT_GT(day, 20);
     EXPECT_LT(day, 44 * 19 * 6 / 10);
+    // The weekday and the day balance on the plate's middle.
+    ASSERT_GT(coverage, 0);
+    EXPECT_NEAR(moment / coverage, 32, 0.25);
 
     const auto reddish = [](const Image& small) {
         int count = 0;

@@ -4,6 +4,7 @@
 #include "ui/dated_icon.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -14,7 +15,10 @@
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontStyle.h"
+#include "include/core/SkImageInfo.h"
 #include "include/core/SkMatrix.h"
+#include "include/core/SkPixmap.h"
+#include "include/core/SkSurface.h"
 #include "include/core/SkTypeface.h"
 #include "modules/skparagraph/include/Paragraph.h"
 #include "modules/skparagraph/include/ParagraphBuilder.h"
@@ -41,13 +45,13 @@ static constexpr double kCapHeight = 0.72;
 // font's tracking, which draws large sizes tight for running text.
 static constexpr double kDayTracking = 0.04;
 // Text of a script without capitals: its em by the slot's height, and its
-// baseline below the slot's middle by the em, which centres ideographs.
+// baseline below the slot's middle by the em, which centers ideographs.
 static constexpr double kUncasedEm = 1.4;
 static constexpr double kUncasedBaseline = 0.38;
 
 
 // A slot of a dated drawing, taken out of it: a rectangle as tall as the
-// text's capitals and as wide as the text may get, filled in the text's colour.
+// text's capitals and as wide as the text may get, filled in the text's color.
 static std::optional<DateSlot> takeSlot(SkSVGDOM& svg, const char* id)
 {
     sk_sp<SkSVGNode>* node = svg.findNodeById(id);
@@ -92,7 +96,7 @@ static std::string weekdayText(const base::CalendarDate& date)
 }
 
 // Calendars of this region print the days off in red, where a red weekday
-// would read as one: there it takes the day's colour.
+// would read as one: there it takes the day's color.
 static bool weekdayTakesDayColor()
 {
     return base::Locale::system().territory() == "JP";
@@ -122,10 +126,45 @@ static std::unique_ptr<textlayout::Paragraph> slotParagraph(const TextContext& c
     return paragraph;
 }
 
+// The balance below is measured on the text drawn this many times larger.
+static constexpr int kBalanceScale = 4;
+
+// Where the text's coverage balances across, in the paragraph's coordinates.
+static double inkBalanceX(textlayout::Paragraph* paragraph, const RectF& ink)
+{
+    const int width = int(std::ceil(ink.width * kBalanceScale)) + 2;
+    const int height = int(std::ceil(ink.height * kBalanceScale)) + 2;
+    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeA8(width, height));
+    SkPixmap pixels;
+    if (!surface || !surface->peekPixels(&pixels))
+        return ink.x + ink.width / 2;
+    SkCanvas* canvas = surface->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
+    canvas->translate(1, 1);
+    canvas->scale(kBalanceScale, kBalanceScale);
+    canvas->translate(SkScalar(-ink.x), SkScalar(-(paragraph->getAlphabeticBaseline() + ink.y)));
+    paragraph->paint(canvas, 0, 0);
+
+    double total = 0;
+    double moment = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const double coverage = *pixels.addr8(x, y);
+            total += coverage;
+            moment += coverage * (x + 0.5);
+        }
+    }
+    if (total <= 0)
+        return ink.x + ink.width / 2;
+    return ink.x + (moment / total - 1) / kBalanceScale;
+}
+
 // Text in a slot, in device pixels. Capitals and digits are as tall as the
 // slot and stand on its bottom edge, on a whole pixel row; a script without
-// capitals is centred on the slot. The glyphs are centred across the slot,
-// and drawn smaller when they are wider than it. A tracking, in em, replaces
+// capitals is centered on the slot. The glyphs are centered across the slot on
+// their coverage's balance, as a 1's flag or a T's bar would push the text
+// off the middle by its ink's edges, and drawn smaller when they are wider
+// than it. A tracking, in em, replaces
 // the text font's own.
 static void drawSlotText(SkCanvas* canvas, const TextContext& context, const SkRect& slot, const std::string& text,
                          int weight, SkColor color, std::optional<double> tracking = std::nullopt)
@@ -150,7 +189,7 @@ static void drawSlotText(SkCanvas* canvas, const TextContext& context, const SkR
     if (ink.width <= 0)
         return;
     const double baseline = std::round(slot.centerY() + em * (capitals ? capHeight / 2 : kUncasedBaseline));
-    paragraph->paint(canvas, SkScalar(slot.centerX() - (ink.x + ink.width / 2)),
+    paragraph->paint(canvas, SkScalar(slot.centerX() - inkBalanceX(paragraph.get(), ink)),
                      SkScalar(baseline - paragraph->getAlphabeticBaseline()));
 }
 
