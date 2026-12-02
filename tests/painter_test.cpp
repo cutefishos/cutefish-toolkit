@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -11,6 +12,7 @@
 
 #include "ui/icon.h"
 #include "ui/layout.h"
+#include "ui/outer_shadow_private.h"
 #include "ui/painter.h"
 #include "ui/raster_image.h"
 #include "ui/view.h"
@@ -288,4 +290,54 @@ TEST(PainterTest, RasterImagesDrawTheirPixelsScaled)
     EXPECT_TRUE(near(drawn.pixel(30, 40), kRed));
     EXPECT_TRUE(near(drawn.pixel(90, 40), kBlue));
     EXPECT_TRUE(RasterImage(4, 2, std::vector<uint32_t>(3), true).isNull());
+}
+
+TEST(PainterTest, OuterShadowsDrawnAgainMatchTheBlurredPath)
+{
+    struct Case
+    {
+        RectF rect;
+        double radius;
+        Corners corners;
+        double sigma;
+        PointF offset;
+    };
+    // A card whose width stretches, a panel stretching both ways, a pill too
+    // short for either, a card lower than its corners, and one drawn after
+    // another of the same size.
+    const Case cases[] = {
+        {{24, 24, 200, 40}, 20, Corners::Continuous, 8, {0, 3}},
+        {{24, 24, 200, 160}, 20, Corners::Continuous, 8, {0, 3}},
+        {{24, 24, 60, 28}, 14, Corners::Circular, 5.2, {0, 1.95}},
+        {{24, 24, 200, 24}, 20, Corners::Continuous, 8, {0, 3}},
+        {{24, 24, 200, 40}, 20, Corners::Continuous, 8, {0, 3}},
+    };
+    const double scale = 1.75;
+    const Color ink = Color::rgb(0x000000).withAlpha(0.4);
+    for (const Case& shadow : cases) {
+        const SizeF size {shadow.rect.right() + 24, shadow.rect.bottom() + 24};
+        const Image drawn = render(
+                [&](Painter& painter) {
+                    painter.drawOuterShadow(shadow.rect, shadow.radius, shadow.corners, shadow.sigma, ink,
+                                            shadow.offset);
+                },
+                scale, size);
+        const Image reference = render(
+                [&](Painter& painter) {
+                    drawBlurredOuterShadow(painter, shadow.rect, shadow.radius, shadow.corners, shadow.sigma, ink,
+                                           shadow.offset);
+                },
+                scale, size);
+        ASSERT_EQ(drawn.width(), reference.width());
+        ASSERT_EQ(drawn.height(), reference.height());
+        int worst = 0;
+        for (int y = 0; y < drawn.height(); ++y) {
+            for (int x = 0; x < drawn.width(); ++x) {
+                const Color a = drawn.pixel(x, y);
+                const Color b = reference.pixel(x, y);
+                worst = std::max({worst, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+            }
+        }
+        EXPECT_LE(worst, 2) << shadow.rect.width << "x" << shadow.rect.height;
+    }
 }
