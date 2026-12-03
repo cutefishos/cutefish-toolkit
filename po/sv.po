@@ -1,0 +1,62 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: cutefish-toolkit\n"
+"Report-Msgid-Bugs-To: https://github.com/cutefishos/cutefish-toolkit/issues\n"
+"POT-Creation-Date: 2026-10-19 22:12+0800\n"
+"PO-Revision-Date: 2026-12-03 21:16+0100\n"
+"Last-Translator: Daniel Nylander <po@danielnylander.se>\n"
+"Language-Team: Swedish\n"
+"Language: sv_SE\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: src/ui/dialog_window.cpp
+msgid "Confirm"
+msgstr "Bekräfta"
+
+#: src/ui/dialog_window.cpp
+msgid "Cancel"
+msgstr "Avbryt"
+
+#: src/ui/file_chooser.cpp
+msgid "Save File"
+msgstr "Spara fil"
+
+#: src/ui/file_chooser.cpp
+msgid "Open Folder"
+msgstr "Öppna mapp"
+
+#: src/ui/file_chooser.cpp
+msgid "Open File"
+msgstr "Öppna fil"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Undo"
+msgstr "Ångra"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Redo"
+msgstr "Gör om"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Cut"
+msgstr "Klipp"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Copy"
+msgstr "Kopiera"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Paste"
+msgstr "Klistra in"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Delete"
+msgstr "Ta bort"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Select All"
+msgstr "Välj Alla"
