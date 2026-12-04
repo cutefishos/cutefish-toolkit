@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 
 #include "base/event_loop.h"
@@ -620,6 +621,29 @@ TEST(ControlsTest, DarkWindowControlPlateLightIsAdded)
     }
     EXPECT_GE(gain[0], 45);
     EXPECT_NEAR(gain[0], gain[1], 3);
+}
+
+// A dialog's close control uses the same glyph as a window's close plate,
+// and stays a plate even when window controls are coloured.
+TEST(ControlsTest, DialogCloseMatchesWindowCloseGlyph)
+{
+    for (const bool dark : {false, true}) {
+        window_controls::State windowState;
+        windowState.artwork = "close";
+        windowState.dark = dark;
+        windowState.active = true;
+
+        window_controls::State dialogState = windowState;
+        dialogState.artwork = "dialog-close";
+        dialogState.colored = true;
+
+        const Bitmap expected = window_controls::render(windowState, 2);
+        const Bitmap actual = window_controls::render(dialogState, 2);
+        ASSERT_EQ(actual.width(), expected.width());
+        ASSERT_EQ(actual.height(), expected.height());
+        ASSERT_EQ(actual.stride(), expected.stride());
+        EXPECT_EQ(std::memcmp(actual.bits(), expected.bits(), size_t(expected.height()) * expected.stride()), 0);
+    }
 }
 
 // The pressed plate while checked, as while the button's menu is open, in

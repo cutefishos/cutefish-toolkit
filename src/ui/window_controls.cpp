@@ -262,7 +262,6 @@ static void paintPlate(Painter& painter, const RectF& bounds, const State& state
     const double side = sideOf(bounds);
     const RectF plate = snappedPlate(painter, {bounds.x + std::round((bounds.width - side) / 2),
                                                bounds.y + std::round((bounds.height - side) / 2), side, side});
-    const Rect device = painter.deviceRect(plate);
 
     painter.save();
     painter.multiplyOpacity(state.enabled ? 1.0 : 0.35);
@@ -270,15 +269,14 @@ static void paintPlate(Painter& painter, const RectF& bounds, const State& state
     paintPlateBody(painter, plate, state.dark, lit ? (state.pressed ? 0.08 : 0.04) : 0, added);
 
     const Color ink = inkColor(state.dark, state.active || state.hovered);
-    if (state.artwork == "dialog-close") {
-        sk_sp<SkImage> image = IconLoader::instance().glyph("window-control-dialog-close", device.width, ink);
-        painter.drawImage(image.get(), device.x, device.y);
-    } else if (!state.artwork.empty()) {
+    if (!state.artwork.empty()) {
         const double artwork = scaled(kArtwork, side);
         const Rect icon = painter.snappedRect({bounds.x + std::round((bounds.width - artwork) / 2),
                                                bounds.y + std::round((bounds.height - artwork) / 2), artwork,
                                                artwork});
-        sk_sp<SkImage> image = IconLoader::instance().glyph("window-control-" + state.artwork, icon.width, ink);
+        const std::string name = state.artwork == "dialog-close" ? "window-control-close"
+                                                                 : "window-control-" + state.artwork;
+        sk_sp<SkImage> image = IconLoader::instance().glyph(name, icon.width, ink);
         painter.drawImage(image.get(), icon.x, icon.y);
     }
     painter.restore();
