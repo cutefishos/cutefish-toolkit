@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <filesystem>
+#include <malloc.h>
 #include <unistd.h>
 
 #include "base/transform.h"
@@ -121,6 +122,28 @@ TEST(BitmapTest, PngRoundTrip)
     EXPECT_TRUE(Bitmap::decodeFile("/nonexistent.png").isNull());
     EXPECT_EQ(ui::scaledSize(base::Size(400, 300), base::Size(100, 100), Bitmap::Scaling::Cover),
               base::Size(133, 100));
+}
+
+TEST(BitmapTest, AShrinkingDecodeKeepsNoMipmaps)
+{
+#if defined(__SANITIZE_ADDRESS__)
+    GTEST_SKIP() << "The sanitizer's allocator is not counted by mallinfo2.";
+#endif
+    Bitmap bitmap(1024, 1024, Format::Argb32Premultiplied);
+    bitmap.fill(kOpaqueRed);
+    const std::optional<std::string> png = bitmap.encodePng();
+    ASSERT_TRUE(png);
+    // Loads the codec first.
+    EXPECT_EQ(Bitmap::decode(*png).size(), base::Size(1024, 1024));
+    const auto inUse = [] {
+        const struct mallinfo2 info = mallinfo2();
+        return info.uordblks + info.hblkhd;
+    };
+    const size_t before = inUse();
+    const Bitmap shrunk = Bitmap::decode(*png, base::Size(256, 256));
+    EXPECT_EQ(shrunk.size(), base::Size(256, 256));
+    // The picture itself is 256 KiB; its source's mipmaps would add 1.4 MB.
+    EXPECT_LT(inUse(), before + 512 * 1024);
 }
 
 TEST(BitmapTest, DecodesEveryFormatFromBytes)

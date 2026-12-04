@@ -33,6 +33,8 @@
 #include "modules/svg/include/SkSVGDOM.h"
 #include "modules/svg/include/SkSVGRenderContext.h"
 #include "modules/svg/include/SkSVGSVG.h"
+#include "src/core/SkBitmapCache.h"
+#include "src/core/SkMipmap.h"
 
 #include "base/file.h"
 #include "ui/color_profile.h"
@@ -552,6 +554,14 @@ DecodedImage decodeImage(const ImageRequest& request)
     paint.setBlendMode(SkBlendMode::kSrc);
     canvas->drawImageRect(source.image, SkRect::MakeWH(SkScalar(drawWidth), SkScalar(drawHeight)), sampling, &paint);
     result.image = surface->makeImageSnapshot();
+    if (shrinks) {
+        // Skia's global cache keeps the source's mipmaps, a third of its size,
+        // until a later lookup reads the purge message its release posts; this
+        // lookup does it under the cache's lock.
+        const SkBitmapCacheDesc mipmaps = SkBitmapCacheDesc::Make(source.image.get());
+        source.image.reset();
+        SkSafeUnref(SkMipmapCache::FindAndRef(mipmaps));
+    }
     return result;
 }
 
