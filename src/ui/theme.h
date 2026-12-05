@@ -64,7 +64,7 @@ struct Theme
 };
 
 namespace accent {
-inline constexpr Color blue = Color::rgb(0x3385FF);
+inline constexpr Color blue = Color::rgb(0x1A76FF);
 inline constexpr Color red = Color::rgb(0xFF5C6D);
 inline constexpr Color green = Color::rgb(0x35BF56);
 inline constexpr Color purple = Color::rgb(0x8266FF);
