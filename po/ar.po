@@ -1,0 +1,62 @@
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: cutefish-toolkit\n"
+"Report-Msgid-Bugs-To: https://github.com/cutefishos/cutefish-toolkit/issues\n"
+"POT-Creation-Date: 2026-10-19 22:12+0800\n"
+"PO-Revision-Date: 2026-12-06 18:15+0200\n"
+"Last-Translator: Ayman Salem <slayerbuggy9@gmail.com>\n"
+"Language-Team: Arabic\n"
+"Language: ar\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5;\n"
+
+#: src/ui/dialog_window.cpp
+msgid "Confirm"
+msgstr "تأكيد"
+
+#: src/ui/dialog_window.cpp
+msgid "Cancel"
+msgstr "إلغاء"
+
+#: src/ui/file_chooser.cpp
+msgid "Save File"
+msgstr "حفظ الملف"
+
+#: src/ui/file_chooser.cpp
+msgid "Open Folder"
+msgstr "فتح مجلد"
+
+#: src/ui/file_chooser.cpp
+msgid "Open File"
+msgstr "فتح ملف"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Undo"
+msgstr "تراجع"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Redo"
+msgstr "إعادة"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Cut"
+msgstr "قص"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Copy"
+msgstr "نسخ"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Paste"
+msgstr "لصق"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Delete"
+msgstr "حذف"
+
+#: src/ui/text_area.cpp src/ui/text_field.cpp
+msgid "Select All"
+msgstr "تحديد الكل"
