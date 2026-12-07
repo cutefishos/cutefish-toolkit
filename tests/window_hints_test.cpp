@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include "ui/color_provider.h"
 #include "ui/header_button.h"
 #include "ui/layout.h"
 #include "ui/painter.h"
@@ -201,12 +202,21 @@ TEST(WindowHintsTest, ScrollBarDarkModeOverridesTheTheme)
     for (int frame = 0; frame < 120; ++frame)
         window.grab(uint64_t(frame) * 16666667 + 1000000000);
     scrollBar->setDarkMode(true);
-    const Color light = window.grab(5000000000).pixel(4, 40);
-    scrollBar->setDarkMode(false);
     const Color dark = window.grab(5000000000).pixel(4, 40);
-    // A white handle shows on the black background; a black one does not.
-    EXPECT_GT(light.r, 0x60);
-    EXPECT_LT(dark.r, 0x10);
+    scrollBar->setDarkMode(false);
+    const Color light = window.grab(5000000000).pixel(4, 40);
+    // The handle is opaque: the black background does not show through.
+    EXPECT_EQ(dark.r, 0x8E);
+    EXPECT_EQ(light.r, 0x99);
+}
+
+TEST(WindowHintsTest, ScrollBarThumbIsOpaque)
+{
+    for (bool dark : {false, true}) {
+        const ColorProvider& colors = ColorProvider::forMode(dark);
+        EXPECT_EQ(colors.get(ColorId::ScrollBarThumb).a, 255);
+        EXPECT_EQ(colors.get(ColorId::ScrollBarThumbDragging).a, 255);
+    }
 }
 
 TEST(WindowHintsTest, HeaderButtonGlyphColour)

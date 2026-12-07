@@ -75,8 +75,8 @@ void addToolkitColors(ColorMixer& mixer, const Theme& theme)
     mixer[ColorId::SegmentedTabBackground] = ColorId::AlternateBackground;
     mixer[ColorId::SegmentedTabPlateShadow] = dark ? kBlack.withAlpha(0.11) : kTransparent;
 
-    mixer[ColorId::ScrollBarThumb] = dark ? kWhite.withAlpha(0.5) : kBlack.withAlpha(0.4);
-    mixer[ColorId::ScrollBarThumbDragging] = dark ? kWhite.withAlpha(0.4) : kBlack.withAlpha(0.5);
+    mixer[ColorId::ScrollBarThumb] = dark ? Color::rgb(0x8E8E8E) : Color::rgb(0x999999);
+    mixer[ColorId::ScrollBarThumbDragging] = dark ? Color::rgb(0x777777) : Color::rgb(0x808080);
 
     mixer[ColorId::TextFieldPlaceholder] = withAlpha(ColorId::Text, 0.4);
     mixer[ColorId::TextFieldFocusRing] = withAlpha(ColorId::Highlight, 0.25);
