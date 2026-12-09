@@ -198,8 +198,10 @@ RawImage decodePnm(std::string_view data)
 
 bool isXbm(std::string_view data)
 {
+    // XBM is C source text; a binary file can carry these words in metadata.
     const std::string_view head = data.substr(0, 512);
-    return head.find("#define") != std::string_view::npos && head.find("_width") != std::string_view::npos;
+    return head.find('\0') == std::string_view::npos && head.find("#define") != std::string_view::npos
+            && head.find("_width") != std::string_view::npos;
 }
 
 static int xbmDefine(std::string_view data, std::string_view suffix)

@@ -207,6 +207,12 @@ TEST(ImageFormatsTest, DecodesXbm)
     EXPECT_EQ(image.pixels[10 + 9], 0xFF000000u);
 }
 
+TEST(ImageFormatsTest, TakesNoBinaryFileForXbm)
+{
+    const std::string data = std::string("\x89PNG\r\n\x1a\n\0\0\0\x0d", 12) + "#define t_width 10\n";
+    EXPECT_FALSE(image_formats::isXbm(data));
+}
+
 TEST(ImageFormatsTest, DecodesTga)
 {
     // 2x1 true colour, 32 bits with alpha, top-left origin.

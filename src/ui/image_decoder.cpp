@@ -7,6 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <jxl/decode.h>
@@ -469,12 +470,15 @@ static Source fromRaw(const image_formats::RawImage& raw)
     return source;
 }
 
+// Text before the root element: a binary file can carry "<svg" in its
+// metadata, as a PNG's C2PA manifest (caBX) does with an embedded icon.
 static bool looksLikeSvg(const std::string& data, const std::string& path)
 {
     if (path.ends_with(".svg") || path.ends_with(".svgz"))
         return true;
-    const std::string head = data.substr(0, 512);
-    return head.find("<svg") != std::string::npos;
+    const std::string_view head = std::string_view(data).substr(0, 512);
+    const size_t root = head.find("<svg");
+    return root != std::string_view::npos && head.substr(0, root).find('\0') == std::string_view::npos;
 }
 
 DecodedImage decodeImage(const ImageRequest& request)

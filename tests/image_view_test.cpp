@@ -404,6 +404,48 @@ TEST_F(ImageViewTest, ReadsOtherFormats)
     }
 }
 
+// A PNG chunk: length, type, data and the CRC of type and data.
+static std::string pngChunk(const std::string& type, const std::string& data)
+{
+    auto be32 = [](uint32_t value) {
+        return std::string{char(value >> 24), char(value >> 16), char(value >> 8), char(value)};
+    };
+    uint32_t crc = 0xFFFFFFFFu;
+    for (const char byte : type + data) {
+        crc ^= uint8_t(byte);
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+    }
+    return be32(uint32_t(data.size())) + type + data + be32(~crc);
+}
+
+TEST_F(ImageViewTest, ReadsAPngWhoseMetadataCarriesSvg)
+{
+    // A C2PA manifest, as AI image tools write, can hold an SVG icon right
+    // after IHDR, within the head sniffed for SVG text.
+    const std::string path = writePng("c2pa.png", 40, 20);
+    FILE* file = std::fopen(path.c_str(), "rb");
+    std::string data;
+    char buffer[4096];
+    for (size_t read; (read = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+        data.append(buffer, read);
+    std::fclose(file);
+    // Signature and IHDR: 8 + 25 bytes.
+    const std::string manifest = std::string("jumb\0\0\0\x1ejumdc2pa\0", 17)
+            + "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
+    data.insert(33, pngChunk("caBX", manifest));
+    file = std::fopen(path.c_str(), "wb");
+    std::fwrite(data.data(), 1, data.size(), file);
+    std::fclose(file);
+
+    Shown shown = show(path, {40, 20}, ImageView::FillMode::Stretch);
+    ASSERT_TRUE(waitForLoads({shown.view}));
+    ASSERT_EQ(shown.view->status(), ImageView::Status::Ready);
+    const Image image = shown.window->grab();
+    EXPECT_TRUE(near(image.pixel(5, 10), kRed));
+    EXPECT_TRUE(near(image.pixel(35, 10), kBlue));
+}
+
 TEST_F(ImageViewTest, TurnsByExifOnlyWhenAsked)
 {
     const std::string path = writeTurnedJpeg(40, 20);
