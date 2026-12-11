@@ -141,6 +141,13 @@ public:
     // Opacity then applies to them as one, and text loses subpixel colour.
     bool isLayered() const { return m_layered; }
     void setLayered(bool layered);
+    // For a layered view, e.g. a scrolling list's viewport: what it shows fades
+    // to nothing over this many logical pixels at its top and its bottom edge.
+    void setEdgeFade(double top, double bottom);
+    // The shape the bottom fade follows (an EdgeFade's): between these two
+    // x lines of the view, the bottom corners rounded by `radius`, as the plate
+    // the view sits on. Without it the fade is a straight line.
+    void setEdgeFadeShape(double left, double right, double cornerRadius);
     // A layered view that paints every pixel of its rect opaquely keeps
     // subpixel colour in its text; its texture holds that rect only, so
     // nothing it or its children paint reaches outside.
@@ -378,6 +385,11 @@ private:
     double m_opacity = 1;
     Transform m_transform;
     bool m_layered = false;
+    double m_edgeFadeTop = 0;
+    double m_edgeFadeBottom = 0;
+    double m_edgeFadeLeft = 0;
+    double m_edgeFadeRight = 0;
+    double m_edgeFadeCorner = 0;
     // In the padding before m_layer, as m_cursorShape is.
     bool m_opaqueLayer = false;
     bool m_keepsLayerOnResize = false;

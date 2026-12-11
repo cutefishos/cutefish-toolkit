@@ -19,7 +19,9 @@
 #include "include/core/SkMaskFilter.h"
 #include "include/core/SkPaint.h"
 #include "include/core/SkPathBuilder.h"
+#include "include/core/SkM44.h"
 #include "include/core/SkRRect.h"
+#include "include/effects/SkRuntimeEffect.h"
 #include "include/core/SkRegion.h"
 #include "include/core/SkSurface.h"
 #include "include/effects/SkGradient.h"
@@ -124,6 +126,16 @@ void Painter::clipRoundedRect(const RectF& rect, double radius, Corners corners)
         m_canvas->clipPath(roundedRectPath(device, r, true), true);
     else
         m_canvas->clipRRect(SkRRect::MakeRectXY(device, r, r), true);
+}
+
+void Painter::clipOutRoundedRect(const RectF& rect, double radius, Corners corners)
+{
+    const SkRect device = toSkRect(snappedRect(rect));
+    const SkScalar r = SkScalar(radius * m_scale);
+    if (corners == Corners::Continuous)
+        m_canvas->clipPath(roundedRectPath(device, r, true), SkClipOp::kDifference, true);
+    else
+        m_canvas->clipRRect(SkRRect::MakeRectXY(device, r, r), SkClipOp::kDifference, true);
 }
 
 void Painter::translate(PointF offset)
@@ -234,6 +246,36 @@ void Painter::strokeRoundedRect(const RectF& rect, double radius, Color color, i
     drawRoundedRect(rect, {radius, 0, corners}, Color{0, 0, 0, 0}, widthPx / m_scale, color);
 }
 
+void Painter::strokeCornerRadiiRect(const RectF& rect, const CornerRadii& radii, Color color,
+                                    double widthPx)
+{
+    if (rect.width <= 0 || rect.height <= 0 || color.a == 0 || widthPx <= 0)
+        return;
+    // A border of whole device pixels, drawn inside the outline: the shape is
+    // inset by half the border, and each radius follows.
+    const double width = borderWidth(widthPx);
+    const double half = width / 2;
+    const SkVector corners[4] = {
+        SkVector::Make(SkScalar(std::max(radii.topLeft * m_scale - half, 0.0)),
+                       SkScalar(std::max(radii.topLeft * m_scale - half, 0.0))),
+        SkVector::Make(SkScalar(std::max(radii.topRight * m_scale - half, 0.0)),
+                       SkScalar(std::max(radii.topRight * m_scale - half, 0.0))),
+        SkVector::Make(SkScalar(std::max(radii.bottomRight * m_scale - half, 0.0)),
+                       SkScalar(std::max(radii.bottomRight * m_scale - half, 0.0))),
+        SkVector::Make(SkScalar(std::max(radii.bottomLeft * m_scale - half, 0.0)),
+                       SkScalar(std::max(radii.bottomLeft * m_scale - half, 0.0))),
+    };
+    SkRRect rrect;
+    const SkRect bounds = SkRect::MakeXYWH(SkScalar(rect.x * m_scale), SkScalar(rect.y * m_scale),
+                                           SkScalar(rect.width * m_scale),
+                                           SkScalar(rect.height * m_scale));
+    rrect.setRectRadii(bounds.makeInset(SkScalar(half), SkScalar(half)), corners);
+    SkPaint paint = makePaint(color, m_opacity, true);
+    paint.setStyle(SkPaint::kStroke_Style);
+    paint.setStrokeWidth(SkScalar(width));
+    m_canvas->drawRRect(rrect, paint);
+}
+
 static sk_sp<SkShader> makeShader(const LinearGradient& gradient, PointF offset, double scale, double opacity)
 {
     std::vector<SkColor4f> colors;
@@ -250,6 +292,118 @@ static sk_sp<SkShader> makeShader(const LinearGradient& gradient, PointF offset,
     };
     const SkGradient::Colors spec(SkSpan<const SkColor4f>(colors), SkSpan<const float>(positions), SkTileMode::kClamp);
     return SkShaders::LinearGradient(points, SkGradient(spec, SkGradient::Interpolation()));
+}
+
+// The fade of an EdgeFade, per pixel: the same arithmetic as the compositor's
+// glass shaders, so the content and the glass under it fade together. `color` is
+// premultiplied.
+static sk_sp<SkShader> edgeFadeShader(const EdgeFade& fade, const SkV4& color)
+{
+    static const sk_sp<SkRuntimeEffect> effect = [] {
+        SkRuntimeEffect::Result result = SkRuntimeEffect::MakeForShader(SkString(R"(
+            uniform float4 lines;   // top line, bottom line, top length, bottom length
+            uniform float3 shape;   // left, right, bottom corner radius
+            uniform float4 color;
+
+            float ramp(float t) {
+                t = clamp(t, 0.0, 1.0);
+                return t * t;
+            }
+
+            // How far p is inside the shape's bottom boundary: the bottom line between
+            // its corners and the two quarter arcs.
+            float bottomDistance(float2 p) {
+                float bottom = lines.y;
+                if (p.y >= bottom)
+                    return 0.0;
+                float r = shape.z;
+                if (r <= 0.0)
+                    return bottom - p.y;
+                float dx = max(max(shape.x + r - p.x, p.x - (shape.y - r)), 0.0);
+                float d = length(float2(dx, bottom - p.y));
+                float2 cl = float2(shape.x + r, bottom - r);
+                float2 cr = float2(shape.y - r, bottom - r);
+                if (p.x < cl.x) {
+                    float2 v = p - cl;
+                    float da = v.y < 0.0 ? length(p - float2(shape.x, cl.y)) : max(r - length(v), 0.0);
+                    d = min(d, da);
+                } else if (p.x > cr.x) {
+                    float2 v = p - cr;
+                    float da = v.y < 0.0 ? length(p - float2(shape.y, cr.y)) : max(r - length(v), 0.0);
+                    d = min(d, da);
+                }
+                return d;
+            }
+
+            half4 main(float2 p) {
+                float a = 1.0;
+                if (lines.z > 0.0)
+                    a *= ramp((p.y - lines.x) / lines.z);
+                if (lines.w > 0.0)
+                    a *= ramp(bottomDistance(p) / lines.w);
+                return half4(color * a);
+            }
+        )"));
+        if (!result.effect)
+            fprintf(stderr, "cutefish-toolkit: %s\n", result.errorText.c_str());
+        return result.effect;
+    }();
+    if (!effect)
+        return nullptr;
+    SkRuntimeShaderBuilder builder(effect);
+    builder.uniform("lines") = SkV4{float(fade.top), float(fade.bottom), float(fade.topLength), float(fade.bottomLength)};
+    builder.uniform("shape") = SkV3{float(fade.left), float(fade.right), float(fade.cornerRadius)};
+    builder.uniform("color") = color;
+    return builder.makeShader();
+}
+
+void fadeEdges(SkCanvas* canvas, const SkRect& rect, const EdgeFade& fade)
+{
+    if (rect.isEmpty() || (fade.topLength <= 0 && fade.bottomLength <= 0))
+        return;
+    SkPaint paint;
+    paint.setShader(edgeFadeShader(fade, SkV4{0, 0, 0, 1}));
+    paint.setBlendMode(SkBlendMode::kDstIn);
+    // The fade is below one only within the top length of the top line, and within
+    // the bottom length plus the corner radius of the bottom line (the arcs and the
+    // distance to their ends are all inside that): the rest is left as it is, so
+    // the shader runs over two strips and not the whole layer. A pixel is multiplied
+    // once, so the strips never overlap.
+    const float topTo = fade.topLength > 0 ? std::min(rect.bottom(), float(fade.top + fade.topLength)) : rect.top();
+    const float bottomFrom = fade.bottomLength > 0
+            ? std::max(rect.top(), float(fade.bottom - fade.cornerRadius - fade.bottomLength) - 1.0f)
+            : rect.bottom();
+    if (bottomFrom <= topTo) {
+        canvas->drawRect(rect, paint);
+        return;
+    }
+    if (topTo > rect.top())
+        canvas->drawRect(SkRect::MakeLTRB(rect.left(), rect.top(), rect.right(), topTo), paint);
+    if (bottomFrom < rect.bottom())
+        canvas->drawRect(SkRect::MakeLTRB(rect.left(), bottomFrom, rect.right(), rect.bottom()), paint);
+}
+
+void Painter::fillRoundedRect(const RectF& rect, double radius, Color color, const EdgeFade& fade, Corners corners)
+{
+    const SkRect device = toSkRect(snappedRect(rect));
+    const SkScalar r = SkScalar(radius * m_scale);
+    EdgeFade inDevice;
+    inDevice.top = (m_offset.y + fade.top) * m_scale;
+    inDevice.bottom = (m_offset.y + fade.bottom) * m_scale;
+    inDevice.topLength = fade.topLength * m_scale;
+    inDevice.bottomLength = fade.bottomLength * m_scale;
+    inDevice.left = (m_offset.x + fade.left) * m_scale;
+    inDevice.right = (m_offset.x + fade.right) * m_scale;
+    inDevice.cornerRadius = fade.cornerRadius * m_scale;
+    // The paint's own colour only carries the opacity; the shader has the colour.
+    const SkColor4f own = makePaint(color, m_opacity, true).getColor4f();
+    SkPaint paint;
+    paint.setAntiAlias(true);
+    paint.setShader(edgeFadeShader(inDevice, SkV4{own.fR * own.fA, own.fG * own.fA, own.fB * own.fA, own.fA}));
+    if (corners == Corners::Continuous)
+        m_canvas->drawPath(roundedRectPath(device, r, true), paint);
+    else
+        m_canvas->drawRRect(SkRRect::MakeRectXY(device, r, r), paint);
 }
 
 void Painter::fillRoundedRect(const RectF& rect, double radius, const LinearGradient& gradient, Corners corners)
@@ -383,7 +537,10 @@ static void paintOuterShadow(SkCanvas* canvas, const SkRect& shape, SkScalar rad
 // is kept at that short length and stretched there; a shorter one is kept
 // at its own length.
 static constexpr size_t kShadowMasksBytes = size_t(16) * 1024 * 1024;
-static constexpr size_t kShadowMasks = 24;
+// Shadows of every kind the shell draws are in use together (cards, peeks, tiles,
+// panels, menus, the dock), each a few tens of kilobytes; more entries than that
+// would make a cycle through them miss every time.
+static constexpr size_t kShadowMasks = 96;
 
 namespace {
 
@@ -395,6 +552,13 @@ struct ShadowMaskKey
     int offsetX = 0;
     int offsetY = 0;
     bool continuous = false;
+    // A second layer, and the opacities of both, when two black shadows are one
+    // mask (alpha is 0 for a mask of white coverage that the colour tints).
+    int sigma2 = 0;
+    int offset2X = 0;
+    int offset2Y = 0;
+    int alpha = 0;
+    int alpha2 = 0;
     // 0 for an axis that stretches.
     int width = 0;
     int height = 0;
@@ -423,8 +587,10 @@ static int sixtyFourths(double value)
 // Device pixels from the shape's edge to a pixel clear of the corners and the blur.
 static int shadowMaskInner(const ShadowMaskKey& key)
 {
-    const double reach = std::ceil(3 * key.sigma / 64.0);
-    const double shift = std::ceil(std::max(std::abs(key.offsetX), std::abs(key.offsetY)) / 64.0);
+    const double reach = std::ceil(3 * std::max(key.sigma, key.sigma2) / 64.0);
+    const double shift = std::ceil(std::max({std::abs(key.offsetX), std::abs(key.offsetY),
+                                             std::abs(key.offset2X), std::abs(key.offset2Y)})
+                                   / 64.0);
     return int(std::ceil(key.radius / 64.0 * (key.continuous ? 1.5 : 1.0)) + reach + shift) + 1;
 }
 
@@ -445,8 +611,11 @@ static const ShadowMask* shadowMask(SkCanvas* canvas, const ShadowMaskKey& key)
     const double radius = key.radius / 64.0;
     const double sigma = key.sigma / 64.0;
     const SkVector offset = {SkScalar(key.offsetX / 64.0), SkScalar(key.offsetY / 64.0)};
-    const double reach = std::ceil(3 * sigma);
-    const double shift = std::ceil(std::max(std::abs(offset.x()), std::abs(offset.y())));
+    const SkVector offset2 = {SkScalar(key.offset2X / 64.0), SkScalar(key.offset2Y / 64.0)};
+    const double sigma2 = key.sigma2 / 64.0;
+    const double reach = std::ceil(3 * std::max(sigma, sigma2));
+    const double shift = std::ceil(std::max({std::abs(offset.x()), std::abs(offset.y()),
+                                             std::abs(offset2.x()), std::abs(offset2.y())}));
     const int inner = shadowMaskInner(key);
     ShadowMask mask;
     mask.key = key;
@@ -463,11 +632,15 @@ static const ShadowMask* shadowMask(SkCanvas* canvas, const ShadowMaskKey& key)
     SkCanvas* target = surface->getCanvas();
     target->clear(SK_ColorTRANSPARENT);
     SkPaint paint;
-    paint.setColor(SK_ColorWHITE);
+    paint.setColor(key.alpha > 0 ? SkColorSetARGB(uint8_t(key.alpha), 0, 0, 0) : SK_ColorWHITE);
     paint.setAntiAlias(true);
-    paintOuterShadow(target, SkRect::MakeXYWH(SkScalar(mask.margin), SkScalar(mask.margin), SkScalar(width),
-                                              SkScalar(height)),
-                     SkScalar(radius), key.continuous, SkScalar(sigma), offset, paint);
+    const SkRect shape = SkRect::MakeXYWH(SkScalar(mask.margin), SkScalar(mask.margin), SkScalar(width),
+                                          SkScalar(height));
+    paintOuterShadow(target, shape, SkScalar(radius), key.continuous, SkScalar(sigma), offset, paint);
+    if (key.alpha > 0) {
+        paint.setColor(SkColorSetARGB(uint8_t(key.alpha2), 0, 0, 0));
+        paintOuterShadow(target, shape, SkScalar(radius), key.continuous, SkScalar(sigma2), offset2, paint);
+    }
     mask.image = surface->makeImageSnapshot();
     if (!mask.image)
         return nullptr;
@@ -493,6 +666,26 @@ void drawBlurredOuterShadow(Painter& painter, const RectF& rect, double radius, 
                      corners == Corners::Continuous, SkScalar(sigma * scale),
                      {SkScalar(offset.x * scale), SkScalar(offset.y * scale)},
                      makePaint(color, painter.opacity(), true));
+}
+
+// Draws a cached mask around the shape `snapped`, stretching its middle where it has one.
+static void drawShadowMask(SkCanvas* canvas, const ShadowMask& mask, const Rect& snapped, const SkPaint& paint)
+{
+    const int margin = mask.margin;
+    int xDivs[2] = {margin + mask.stretchX, margin + mask.stretchX + 1};
+    int yDivs[2] = {margin + mask.stretchY, margin + mask.stretchY + 1};
+    SkCanvas::Lattice lattice {};
+    lattice.fXDivs = mask.stretchX ? xDivs : nullptr;
+    lattice.fXCount = mask.stretchX ? 2 : 0;
+    lattice.fYDivs = mask.stretchY ? yDivs : nullptr;
+    lattice.fYCount = mask.stretchY ? 2 : 0;
+    const SkRect destination = SkRect::MakeXYWH(SkScalar(snapped.x - margin), SkScalar(snapped.y - margin),
+                                                SkScalar(snapped.width + 2 * margin),
+                                                SkScalar(snapped.height + 2 * margin));
+    if (lattice.fXCount || lattice.fYCount)
+        canvas->drawImageLattice(mask.image.get(), lattice, destination, SkFilterMode::kLinear, &paint);
+    else
+        canvas->drawImageRect(mask.image, destination, SkSamplingOptions(SkFilterMode::kLinear), &paint);
 }
 
 void Painter::drawOuterShadow(const RectF& rect, double radius, Corners corners, double sigma, Color color,
@@ -529,23 +722,61 @@ void Painter::drawOuterShadow(const RectF& rect, double radius, Corners corners,
         return;
     }
 
-    const int margin = mask->margin;
-    int xDivs[2] = {margin + mask->stretchX, margin + mask->stretchX + 1};
-    int yDivs[2] = {margin + mask->stretchY, margin + mask->stretchY + 1};
-    SkCanvas::Lattice lattice {};
-    lattice.fXDivs = mask->stretchX ? xDivs : nullptr;
-    lattice.fXCount = mask->stretchX ? 2 : 0;
-    lattice.fYDivs = mask->stretchY ? yDivs : nullptr;
-    lattice.fYCount = mask->stretchY ? 2 : 0;
-    const SkRect destination = SkRect::MakeXYWH(SkScalar(snapped.x - margin), SkScalar(snapped.y - margin),
-                                                SkScalar(snapped.width + 2 * margin),
-                                                SkScalar(snapped.height + 2 * margin));
     SkPaint tint;
     tint.setColorFilter(SkColorFilters::Blend(paint.getColor4f(), nullptr, SkBlendMode::kModulate));
-    if (lattice.fXCount || lattice.fYCount)
-        m_canvas->drawImageLattice(mask->image.get(), lattice, destination, SkFilterMode::kLinear, &tint);
-    else
-        m_canvas->drawImageRect(mask->image, destination, SkSamplingOptions(SkFilterMode::kLinear), &tint);
+    drawShadowMask(m_canvas, *mask, snapped, tint);
+}
+
+void Painter::drawOuterShadow(const RectF& rect, double radius, Corners corners, const ShadowLayer& wide,
+                              const ShadowLayer& thin)
+{
+    const bool continuous = corners == Corners::Continuous;
+    const Rect snapped = snappedRect(rect);
+    const SkScalar r = SkScalar(radius * m_scale);
+    const auto device = [this](const ShadowLayer& layer) {
+        return std::pair<SkScalar, SkVector>{
+                SkScalar(layer.sigma * m_scale),
+                {SkScalar(layer.offset.x * m_scale), SkScalar(layer.offset.y * m_scale)}};
+    };
+    const auto [wideSigma, wideOffset] = device(wide);
+    const auto [thinSigma, thinOffset] = device(thin);
+    const auto alphaOf = [](const ShadowLayer& layer) {
+        return int(std::lround(std::clamp(layer.alpha, 0.0, 1.0) * 255));
+    };
+    if (!m_canvas->getTotalMatrix().isScaleTranslate() || wideSigma <= 0 || thinSigma <= 0 || alphaOf(wide) == 0
+        || alphaOf(thin) == 0) {
+        drawOuterShadow(rect, radius, corners, wide.sigma, Color{0, 0, 0, uint8_t(alphaOf(wide))}, wide.offset);
+        drawOuterShadow(rect, radius, corners, thin.sigma, Color{0, 0, 0, uint8_t(alphaOf(thin))}, thin.offset);
+        return;
+    }
+    const double maskRadius = continuous
+            ? std::max(double(r), 0.0)
+            : std::clamp(double(r), 0.0, std::min(snapped.width, snapped.height) / 2.0);
+    ShadowMaskKey key;
+    key.context = m_canvas->recordingContext();
+    key.radius = sixtyFourths(maskRadius);
+    key.sigma = sixtyFourths(wideSigma);
+    key.offsetX = sixtyFourths(wideOffset.x());
+    key.offsetY = sixtyFourths(wideOffset.y());
+    key.continuous = continuous;
+    key.sigma2 = sixtyFourths(thinSigma);
+    key.offset2X = sixtyFourths(thinOffset.x());
+    key.offset2Y = sixtyFourths(thinOffset.y());
+    key.alpha = alphaOf(wide);
+    key.alpha2 = alphaOf(thin);
+    const int inner = shadowMaskInner(key);
+    key.width = snapped.width >= 2 * inner + 1 ? 0 : snapped.width;
+    key.height = snapped.height >= 2 * inner + 1 ? 0 : snapped.height;
+    const ShadowMask* mask = shadowMask(m_canvas, key);
+    if (!mask) {
+        drawOuterShadow(rect, radius, corners, wide.sigma, Color{0, 0, 0, uint8_t(alphaOf(wide))}, wide.offset);
+        drawOuterShadow(rect, radius, corners, thin.sigma, Color{0, 0, 0, uint8_t(alphaOf(thin))}, thin.offset);
+        return;
+    }
+    // The opacities are in the mask; only the painter's own opacity is left.
+    SkPaint paint;
+    paint.setAlphaf(float(m_opacity));
+    drawShadowMask(m_canvas, *mask, snapped, paint);
 }
 
 void Painter::drawHorizontalLine(double x, double y, double width, Color color, int widthPx)

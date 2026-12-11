@@ -33,6 +33,9 @@
 #include "include/core/SkData.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
+#include "include/core/SkRRect.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkSurface.h"
 #include "modules/skresources/include/SkResources.h"
@@ -72,6 +75,12 @@ static constexpr double kPlateExtent = 56.0 / 64;
 static constexpr double kOwnPlateAspect = 1.02;
 static constexpr double kOwnPlateCorner = 0.25;
 static constexpr double kOwnPlateFill = 0.99;
+// A plate of an icon's own keeps its corners clear: a drawing opaque to its
+// own corners is a square of content, which sits on the theme's plate like
+// any other application icon. The corners are read from a patch of this
+// share of the shorter side, past the antialiasing that rims any drawing.
+static constexpr double kOwnPlateCornersClear = 0.5;
+static constexpr double kOwnPlateCornerPatch = 0.04;
 // An icon that shows today's date, as the theme's calendar: beside the
 // directory of its drawing, one with this suffix holds the same drawing with
 // rectangles, the slots, where the weekday and the day go. The index does not
@@ -810,7 +819,7 @@ static bool matchesSize(char type, int size, int minimum, int maximum, int thres
 // first, else the closest. Foreign is set for an application icon that only
 // a parent or hicolor has.
 std::string IconLoader::lookup(const std::string& name, const std::string& requested, int size, int scale,
-                               bool* foreign)
+                               bool* foreign, const std::string& root)
 {
     struct Entry
     {
@@ -870,7 +879,7 @@ std::string IconLoader::lookup(const std::string& name, const std::string& reque
                 return;
         }
     };
-    search(search, current);
+    search(search, root.empty() ? current : root);
 
     const Entry* best = nullptr;
     for (const Entry& entry : entries) {
@@ -929,11 +938,74 @@ static std::string datedTemplate(const std::string& path)
     return std::filesystem::is_regular_file(slots, error) ? slots.string() : std::string();
 }
 
+// The icon themes installed anywhere the loader looks, each with an index,
+// however they spell it.
+static std::vector<std::string> installedThemes()
+{
+    std::vector<std::string> names;
+    std::error_code error;
+    for (const std::string& base : iconBases()) {
+        for (const std::filesystem::directory_entry& entry :
+             std::filesystem::directory_iterator(base, error)) {
+            if (!entry.is_directory(error))
+                continue;
+            if (!std::filesystem::exists(entry.path() / "index.theme", error))
+                continue;
+            const std::string name = entry.path().filename().string();
+            if (std::find(names.begin(), names.end(), name) == names.end())
+                names.push_back(name);
+        }
+        error.clear();
+    }
+    return names;
+}
+
+// The first file for the name among the themes installed besides the current
+// one, the desktop's own first, then the families that ship applications'
+// icons, then the rest by name. What they hold is not this desktop's, so it
+// plates like any application icon from outside the theme.
+std::string IconLoader::lookupOtherThemes(const std::string& name, int size, int scale, bool& foreign)
+{
+    const std::string& current = Theme::current().iconTheme;
+    const auto rank = [&current](const std::string& theme) {
+        if (theme == current)
+            return 0;
+        if (theme.starts_with("Cutefish"))
+            return 1;
+        if (theme.starts_with("WhiteSur"))
+            return 2;
+        return 3;
+    };
+    std::vector<std::string> themes = installedThemes();
+    std::sort(themes.begin(), themes.end(), [&rank](const std::string& a, const std::string& b) {
+        const int left = rank(a);
+        const int right = rank(b);
+        return left != right ? left < right : a < b;
+    });
+    for (const std::string& theme : themes) {
+        if (theme == current)
+            continue;
+        for (std::string candidate = name; !candidate.empty();) {
+            const std::string path = lookup(candidate, name, size, scale, nullptr, theme);
+            if (!path.empty()) {
+                foreign = true;
+                return path;
+            }
+            const size_t dash = candidate.rfind('-');
+            candidate = dash == std::string::npos ? std::string() : candidate.substr(0, dash);
+        }
+    }
+    return {};
+}
+
 IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, double scale)
 {
     // A desktop entry's Icon may name a file by its absolute path.
-    if (name.starts_with('/'))
-        return {std::filesystem::is_regular_file(name) ? name : std::string(), {}, {}};
+    if (name.starts_with('/')) {
+        Resolved resolved{std::filesystem::is_regular_file(name) ? name : std::string(), {}, {}};
+        resolved.placeholder = resolved.path.empty();
+        return resolved;
+    }
 
     const int iconScale = int(std::ceil(scale));
     const std::string key = name + "@" + std::to_string(size) + "x" + std::to_string(iconScale) + "/"
@@ -970,11 +1042,20 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
                 break;
         }
     }
+    // Still nothing: the themes installed beside this one.
+    if (path.empty())
+        path = lookupOtherThemes(name, size, iconScale, foreign);
     Resolved resolved{path, {}, {}};
-    if (foreign && !name.ends_with("-symbolic"))
+    if (path.empty()) {
+        // Nothing anywhere has the name: the development icon stands in, on
+        // the theme's plate when it has one.
+        resolved.placeholder = true;
         resolved.plate = lookup(kPlateName, kPlateName, 64, 1, nullptr);
-    else if (!foreign)
+    } else if (foreign && !name.ends_with("-symbolic")) {
+        resolved.plate = lookup(kPlateName, kPlateName, 64, 1, nullptr);
+    } else if (!foreign) {
         resolved.dated = datedTemplate(path);
+    }
     m_paths.emplace(key, resolved);
     return resolved;
 }
@@ -1004,6 +1085,9 @@ struct Ink
     // outside four corner squares of kOwnPlateCorner of the shorter side.
     SkIRect solidBounds;
     double sideFill = 0;
+    // The share of the four corner squares that is opaque: near none on a
+    // plate of the drawing's own, all of it on a square of content.
+    double cornerFill = 0;
     // solidBounds to the partial coverage of their edge pixels across the
     // middle, where a plate's sides are straight.
     SkRect edges;
@@ -1080,6 +1164,26 @@ static std::optional<Ink> measureInk(const sk_sp<SkImage>& image)
     }
     ink.sideFill = area > 0 ? double(filled) / double(area) : 0;
 
+    const int patch = std::max(2, int(std::lround(std::min(solidRight - solidLeft,
+                                                            solidBottom - solidTop)
+                                                   * kOwnPlateCornerPatch)));
+    size_t cornerArea = 0;
+    size_t cornerFilled = 0;
+    for (int y = solidTop; y < solidBottom; ++y) {
+        const bool cornerRow = y < solidTop + patch || y >= solidBottom - patch;
+        if (!cornerRow)
+            continue;
+        const uint8_t* row = bitmap.getAddr8(0, y);
+        for (int x = solidLeft; x < solidRight; ++x) {
+            if (!(x < solidLeft + patch || x >= solidRight - patch))
+                continue;
+            ++cornerArea;
+            if (row[x] >= 128)
+                ++cornerFilled;
+        }
+    }
+    ink.cornerFill = cornerArea > 0 ? double(cornerFilled) / double(cornerArea) : 0;
+
     const auto at = [&bitmap](int x, int y) -> uint8_t {
         if (x < 0 || y < 0 || x >= bitmap.width() || y >= bitmap.height())
             return 0;
@@ -1118,11 +1222,67 @@ static sk_sp<SkImage> plateImage(const std::string& plate, int size)
     return image;
 }
 
+// The icon drawn when nothing anywhere matches: the theme's plate with a
+// development drawing on it — a circle, a straight line across, a diagonal,
+// and one filled quarter — so an application without any icon still reads as
+// one. Any thread.
+static sk_sp<SkImage> developmentIcon(int size, const std::string& plate)
+{
+    if (size <= 0)
+        return nullptr;
+    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size, size));
+    if (!surface)
+        return nullptr;
+    SkCanvas* canvas = surface->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
+    // The theme's plate, or a white rounded square of the same extent when
+    // the theme is without a plate file.
+    sk_sp<SkImage> base = plate.empty() ? nullptr : plateImage(plate, size);
+    if (base) {
+        canvas->drawImage(base, 0, 0);
+    } else {
+        const SkScalar inset = SkScalar(size * (1.0 - kPlateExtent) / 2);
+        SkRRect rounded;
+        rounded.setRectXY(SkRect::MakeXYWH(inset, inset, SkScalar(size) - 2 * inset,
+                                           SkScalar(size) - 2 * inset),
+                          SkScalar(size * 0.22), SkScalar(size * 0.22));
+        SkPaint white;
+        white.setColor(SkColorSetRGB(0xFD, 0xFD, 0xFC));
+        white.setAntiAlias(true);
+        canvas->drawRRect(rounded, white);
+    }
+    // The drawing in the plate's content box, in a neutral ink that reads on
+    // the white plate in both appearances.
+    const SkScalar centre = SkScalar(size) / 2;
+    const SkScalar radius = SkScalar(size) * kPlateContent / 2 - SkScalar(size) * 0.045;
+    const SkScalar stroke = std::max(SkScalar(size * 0.035), SkScalar(1));
+    SkPaint inkPaint;
+    inkPaint.setColor(SkColorSetRGB(0x3A, 0x3E, 0x46));
+    inkPaint.setAntiAlias(true);
+    inkPaint.setStyle(SkPaint::kStroke_Style);
+    inkPaint.setStrokeWidth(stroke);
+    inkPaint.setStrokeCap(SkPaint::kRound_Cap);
+    canvas->drawCircle(centre, centre, radius, inkPaint);
+    canvas->drawLine(centre - radius, centre, centre + radius, centre, inkPaint);
+    canvas->drawLine(centre - radius, centre + radius, centre + radius, centre - radius, inkPaint);
+    SkPathBuilder quarter;
+    quarter.moveTo(centre, centre);
+    quarter.lineTo(centre + radius, centre);
+    quarter.arcTo(SkRect::MakeLTRB(centre - radius, centre - radius, centre + radius, centre + radius),
+                  0, -90, false);
+    quarter.close();
+    SkPaint fill = inkPaint;
+    fill.setStyle(SkPaint::kFill_Style);
+    canvas->drawPath(quarter.snapshot(), fill);
+    return surface->makeImageSnapshot();
+}
+
 static bool hasOwnPlate(const Ink& ink)
 {
     const int longer = std::max(ink.solidBounds.width(), ink.solidBounds.height());
     const int shorter = std::min(ink.solidBounds.width(), ink.solidBounds.height());
-    return shorter > 0 && longer <= shorter * kOwnPlateAspect && ink.sideFill >= kOwnPlateFill;
+    return shorter > 0 && longer <= shorter * kOwnPlateAspect && ink.sideFill >= kOwnPlateFill
+            && ink.cornerFill <= kOwnPlateCornersClear;
 }
 
 // An application's own icon on the theme's plate, its visible part
@@ -1391,8 +1551,14 @@ sk_sp<SkImage> IconLoader::pixmap(const std::string& name, int pixels)
         return image;
     const Resolved resolved = resolve(name, pixels, 1);
     const std::string& path = resolved.path;
-    if (path.empty())
-        return nullptr;
+    if (path.empty()) {
+        if (!resolved.placeholder)
+            return nullptr;
+        sk_sp<SkImage> image = developmentIcon(pixels, resolved.plate);
+        if (image)
+            store(key, image);
+        return image;
+    }
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, pixels, pixels))
         return dated;
     sk_sp<SkImage> image;
@@ -1439,8 +1605,14 @@ sk_sp<SkImage> IconLoader::themeIcon(const std::string& name, int size, int icon
     if (sk_sp<SkImage> image = cached(key))
         return image;
     const Resolved resolved = resolve(name, size, iconScale);
-    if (resolved.path.empty())
-        return nullptr;
+    if (resolved.path.empty()) {
+        if (!resolved.placeholder)
+            return nullptr;
+        sk_sp<SkImage> image = developmentIcon(pixels, resolved.plate);
+        if (image)
+            store(key, image);
+        return image;
+    }
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, size, pixels))
         return dated;
     sk_sp<SkImage> image = rasterise(fittedDrawing(resolved.path, pixels), pixels, nullptr, resolved.plate);
@@ -1458,6 +1630,7 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         std::string key;
         std::string path;
         std::string plate;
+        bool development = false;
         sk_sp<SkImage> image;
     };
     auto pending = std::make_shared<std::vector<Pending>>();
@@ -1469,7 +1642,10 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         // A file named by its path may sit on a mount whose reads hang; the
         // pool finds out whether it is there.
         if (name.starts_with('/')) {
-            pending->push_back({key, name, {}, nullptr});
+            Pending entry;
+            entry.key = key;
+            entry.path = name;
+            pending->push_back(std::move(entry));
             continue;
         }
         Resolved resolved = resolve(name, size, scale);
@@ -1477,7 +1653,9 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         if (datedIcon(resolved, key, size, device))
             continue;
         if (!resolved.path.empty())
-            pending->push_back({key, std::move(resolved.path), std::move(resolved.plate), nullptr});
+            pending->push_back({key, std::move(resolved.path), std::move(resolved.plate), false, nullptr});
+        else if (resolved.placeholder)
+            pending->push_back({key, {}, std::move(resolved.plate), true, nullptr});
     }
     if (pending->empty()) {
         if (done)
@@ -1492,7 +1670,8 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         base::ThreadPool::global()
             .run([pending, i, device] {
                      Pending& entry = (*pending)[i];
-                     entry.image = rasterise(entry.path, device, nullptr, entry.plate);
+                     entry.image = entry.development ? developmentIcon(device, entry.plate)
+                                                     : rasterise(entry.path, device, nullptr, entry.plate);
                  },
                  [this, pending, remaining, finished] {
                      if (--*remaining > 0)
@@ -1516,8 +1695,14 @@ sk_sp<SkImage> IconLoader::themeIcon(const std::string& name, int size, double s
     if (sk_sp<SkImage> image = cached(key))
         return image;
     const Resolved resolved = resolve(name, size, scale);
-    if (resolved.path.empty())
-        return nullptr;
+    if (resolved.path.empty()) {
+        if (!resolved.placeholder)
+            return nullptr;
+        sk_sp<SkImage> image = developmentIcon(device, resolved.plate);
+        if (image)
+            store(key, image);
+        return image;
+    }
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, size, device))
         return dated;
     sk_sp<SkImage> image = rasterise(resolved.path, device, nullptr, resolved.plate);

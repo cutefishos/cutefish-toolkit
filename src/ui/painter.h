@@ -11,6 +11,7 @@
 #include "ui/path.h"
 
 class SkCanvas;
+struct SkRect;
 class SkRegion;
 class SkImage;
 class SkPath;
@@ -38,10 +39,49 @@ struct RoundedShape
     Corners corners = Corners::Circular;
 };
 
+// Radii per corner, top-left, top-right, bottom-right, bottom-left, for a
+// panel that sits flush with a screen edge: the docked side is square while
+// the free sides keep the panel's rounding.
+struct CornerRadii
+{
+    double topLeft = 0;
+    double topRight = 0;
+    double bottomRight = 0;
+    double bottomLeft = 0;
+};
+
+// How a scrolling list's content fades out at its edges. Opacity is 0 on the
+// `top` line and rises over `topLength`; at the bottom it is 0 on the boundary of
+// a shape whose bottom edge is the `bottom` line, between the `left` and `right`
+// lines, with its two bottom corners rounded by `cornerRadius`, and rises over
+// `bottomLength` from it: the fade follows the rounded corners of the plate the
+// list sits on. The rise is the square of a straight ramp, which reads straight
+// when the layers it is drawn over fade together. A length of 0 is no fade there;
+// no `cornerRadius`, square corners.
+struct EdgeFade
+{
+    double top = 0;
+    double bottom = 0;
+    double topLength = 0;
+    double bottomLength = 0;
+    double left = 0;
+    double right = 0;
+    double cornerRadius = 0;
+};
+
 // Paints in logical coordinates onto a canvas in device pixels. Every edge
 // is rounded to the device grid at its absolute position, each on its own,
 // so boxes that share a logical edge share a device edge and nothing
 // straddles a pixel. Line widths are given in device pixels.
+// One layer of a black outer shadow: its blur, the opacity it reaches at most,
+// and where it falls.
+struct ShadowLayer
+{
+    double sigma = 0;
+    double alpha = 0;
+    PointF offset;
+};
+
 class Painter
 {
 public:
@@ -76,6 +116,13 @@ public:
     // Intersects the clip with a rounded rect, antialiased, for content cut
     // to a card's or a thumbnail's corners; the rect snapped as a shape.
     void clipRoundedRect(const RectF& rect, double radius, Corners corners = Corners::Circular);
+    // Cuts the rounded rect out of the clip, antialiased: what is drawn next
+    // lands around it, and in its corners, as it is.
+    void clipOutRoundedRect(const RectF& rect, double radius, Corners corners = Corners::Circular);
+    // The rounded rect filled with `color` whose alpha follows the fade, given in
+    // the units of `rect`.
+    void fillRoundedRect(const RectF& rect, double radius, Color color, const EdgeFade& fade,
+                         Corners corners = Corners::Circular);
 
     // Each edge on its own, as a GPU rasterises a plain rectangle: halves
     // round down. Rounded shapes and icons snap instead.
@@ -110,6 +157,11 @@ public:
     // A border inside the rect, as RoundedRectangle's.
     void strokeRoundedRect(const RectF& rect, double radius, Color color, int widthPx = 1,
                            Corners corners = Corners::Circular);
+    // An antialiased border of any width inside the rect, with a radius per
+    // corner, for a panel flush with a screen edge whose docked side stays
+    // square.
+    void strokeCornerRadiiRect(const RectF& rect, const CornerRadii& radii, Color color,
+                               double widthPx);
     void fillEllipse(const RectF& rect, Color color);
     // How far past its rect a shadow of this blur shows.
     static double shadowReach(double sigma) { return 3 * sigma; }
@@ -117,6 +169,10 @@ public:
     void drawShadow(const RectF& rect, double radius, double sigma, Color color, PointF offset = {});
     // The shadow only past the snapped rounded rect, so a translucent fill
     // drawn over it keeps its own colour.
+    // Two black shadows of one shape, as one: the layers composite over each other
+    // into a single cached mask, so a frame fills it once and not twice.
+    void drawOuterShadow(const RectF& rect, double radius, Corners corners, const ShadowLayer& wide,
+                         const ShadowLayer& thin);
     void drawOuterShadow(const RectF& rect, double radius, Corners corners, double sigma, Color color,
                          PointF offset = {});
     void drawHorizontalLine(double x, double y, double width, Color color, int widthPx = 1);
@@ -157,5 +213,9 @@ private:
     std::vector<State> m_saved;
     const SkRegion* m_damage = nullptr;
 };
+
+// Multiplies what the canvas holds inside `rect` by the fade; its lines and lengths
+// in device pixels, as the canvas has them.
+void fadeEdges(SkCanvas* canvas, const SkRect& rect, const EdgeFade& fade);
 
 } // namespace cutefish::ui
