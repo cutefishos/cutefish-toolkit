@@ -32,6 +32,7 @@ public:
     }
 
     std::function<void(bool)> onHoverChanged;
+    double trailingInset = 0;
 
 protected:
     void hoverChanged() override
@@ -174,44 +175,63 @@ double WindowHeader::buttonsTop() const
     return m_zone->geometry().y;
 }
 
+double WindowHeader::trailingInset() const
+{
+    return static_cast<const ControlsZone*>(m_zone)->trailingInset;
+}
+
 void WindowHeader::layout()
 {
     const bool colored = Theme::current().coloredWindowControls;
-    // Coloured dots keep one size in every window.
+    const bool right = window_controls::onRight();
+    const Window* owner = window();
+    const bool fullScreen = owner && owner->states().fullScreen;
+    const double width = geometry().width;
+    const double height = geometry().height;
+    // Coloured dots and dialog controls keep one size in every window.
     const double size = m_closeOnly || colored ? kButton : m_buttonSize;
     const double slotInset = (kSlot - size) / 2;
-    // A RowLayout centres on whole pixels.
-    double top = m_buttonsCentered ? std::floor((geometry().height - size) / 2) : m_buttonMargin + slotInset;
-    const double spacing = colored ? window_controls::kColoredSpacing : window_controls::kSpacing;
-    double row = 0;
-    for (HeaderButton* button : {m_close, m_minimize, m_maximize}) {
-        if (button->isVisible())
-            row += (row > 0 ? spacing : 0) + size;
-    }
-    // FishUI's RowLayout of a start margin item and the buttons' row: each
-    // cell starts on a whole logical pixel, halves rounding up, so a
-    // fractional margin moves the row by up to half a pixel.
-    double rowX = std::floor(m_buttonMargin + 0.5) + slotInset;
-    if (m_closeOnly) {
-        rowX = window_controls::kDialogCloseInset;
-        top = window_controls::kDialogCloseInset;
-    }
-    m_zone->setGeometry({rowX, top, row, size});
-    double x = 0;
-    for (HeaderButton* button : {m_close, m_minimize, m_maximize}) {
+    const double margin = m_closeOnly ? window_controls::kDialogCloseInset
+                                      : std::max(0.0, std::round(m_buttonMargin) + slotInset);
+    const double top = m_closeOnly ? window_controls::kDialogCloseInset
+                                   : m_buttonsCentered ? std::floor((height - size) / 2)
+                                                       : m_buttonMargin + slotInset;
+    const double spacing = colored && !m_closeOnly ? window_controls::kColoredSpacing
+                                                   : window_controls::kSpacing;
+    HeaderButton* order[] = {right ? m_minimize : m_close, right ? m_maximize : m_minimize,
+                             right ? m_close : m_maximize};
+    double rowWidth = 0;
+    for (HeaderButton* button : order) {
         if (!button->isVisible())
             continue;
-        button->setGeometry({x, 0, size, size});
-        x += size + spacing;
+        if (rowWidth > 0)
+            rowWidth += spacing;
+        button->setGeometry({rowWidth, 0, size, size});
+        rowWidth += size;
     }
-    m_leadingInset = rowX + row + spacing;
-    if (!m_content)
-        return;
-    // The content keeps the spacing after the row, as the ports expect.
-    if (m_contentUnderButtons)
-        m_content->setGeometry({0, 0, geometry().width, geometry().height});
-    else
-        m_content->setGeometry({m_leadingInset, 0, std::max(0.0, geometry().width - m_leadingInset), geometry().height});
+    const bool hasControls = rowWidth > 0 && !fullScreen;
+    const double rowX = right ? std::max(0.0, width - margin - rowWidth) : margin;
+    const RectF zoneGeometry{rowX, top, rowWidth, size};
+    const double reserved = hasControls
+            ? std::clamp((right ? width - rowX : rowX + rowWidth) + spacing, 0.0, width)
+            : 0;
+    auto* zone = static_cast<ControlsZone*>(m_zone);
+    const double leftInset = right ? 0 : reserved;
+    const double rightInset = right ? reserved : 0;
+    const bool controlsMoved = leftInset != m_leadingInset || rightInset != zone->trailingInset
+            || top != zone->geometry().y;
+    m_leadingInset = leftInset;
+    zone->trailingInset = rightInset;
+    zone->setGeometry(zoneGeometry);
+    zone->setVisible(hasControls);
+
+    if (m_content) {
+        m_content->setGeometry(m_contentUnderButtons ? RectF{0, 0, width, height}
+                                                      : RectF{leftInset, 0, width - reserved, height});
+        // The child's layout can depend on the insets even at the same size.
+        if (controlsMoved)
+            m_content->requestLayout();
+    }
 }
 
 void WindowHeader::pointerPress(const PointerEvent& event)

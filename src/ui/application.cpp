@@ -12,7 +12,10 @@
 
 #include "base/dbus.h"
 #include "base/event_loop.h"
+#include "base/file.h"
+#include "base/file_watcher.h"
 #include "base/locale.h"
+#include "base/paths.h"
 #include "base/session_language.h"
 #include "base/thread_pool.h"
 #include "gpu/egl_context.h"
@@ -21,8 +24,10 @@
 #include "ui/platform_window.h"
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
+#include "ui/theme.h"
 #include "ui/translation.h"
 #include "ui/window.h"
+#include "ui/window_controls.h"
 #include "wayland/connection.h"
 
 namespace cutefish::ui {
@@ -31,6 +36,49 @@ static Application* s_instance = nullptr;
 static bool s_wholeScaleRendering = false;
 static bool s_outputScaleComposition = false;
 static bool s_headlessSessionBus = false;
+
+namespace window_controls {
+
+static bool s_onRight = false;
+static base::FileWatch s_positionWatch;
+
+static std::string positionPath()
+{
+    return base::paths::cutefishConfig("window-controls");
+}
+
+static void applyPosition(bool right)
+{
+    if (s_onRight == right)
+        return;
+    s_onRight = right;
+    Theme::setCurrent(Theme::current());
+}
+
+static void watchPosition(base::EventLoop* loop)
+{
+    const std::string path = positionPath();
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+    const auto reload = [path] { applyPosition(base::file::read(path) == "right\n"); };
+    s_positionWatch = base::FileWatch::file(path, reload, loop);
+    reload();
+}
+
+bool onRight()
+{
+    return s_onRight;
+}
+
+bool setOnRight(bool right)
+{
+    if (!base::file::writeAtomically(positionPath(), right ? "right\n" : "left\n"))
+        return false;
+    applyPosition(right);
+    return true;
+}
+
+} // namespace window_controls
 
 Application::Application(int argc, char** argv, Platform platform)
     : m_arguments(argv, argv + argc)
@@ -88,6 +136,7 @@ Application::Application(int argc, char** argv, Platform platform)
 
     if (m_sessionBus && platform == Platform::Wayland)
         followSessionLanguage(m_sessionBus);
+    window_controls::watchPosition(m_loop);
 }
 
 Application::~Application()
@@ -102,6 +151,7 @@ Application::~Application()
     // keeps its tasks.
     if (m_ownedLoop)
         m_loop->dropPosted();
+    window_controls::s_positionWatch = {};
     m_appearance.reset();
     m_languageWatch.reset();
     m_sessionBus = nullptr;

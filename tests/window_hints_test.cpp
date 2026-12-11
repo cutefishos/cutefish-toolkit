@@ -74,7 +74,7 @@ TEST(WindowHintsTest, GlassAndShapeAreAcceptedEverywhere)
 static Color closeGlyphColor(Window& window, double headerHeight)
 {
     const Image image = window.grab();
-    const int x = int(7 + 13);
+    const int x = window_controls::onRight() ? image.width() - 20 : 20;
     const int y = int(headerHeight == 44 ? 9 + 13 : 7 + 13);
     return image.pixel(x, y);
 }
@@ -119,13 +119,12 @@ TEST(WindowHintsTest, CenteredHeaderButtons)
     window.setContentView(std::move(column));
     window.show();
     window.grab();
-    // Close, minimize and maximize from the start, 9 px from it, 11 px down,
-    // 6 apart.
+    // Three 22 px buttons, 6 apart, 9 px from the chosen edge and 11 px down.
     const std::string dump = window.layoutDump();
-    EXPECT_NE(dump.find("logical 9 11 78 22"), std::string::npos) << dump;
-    EXPECT_NE(dump.find("device 9 11 22 22"), std::string::npos) << dump;
-    EXPECT_NE(dump.find("device 37 11 22 22"), std::string::npos) << dump;
-    EXPECT_NE(dump.find("device 65 11 22 22"), std::string::npos) << dump;
+    const int left = window_controls::onRight() ? 213 : 9;
+    EXPECT_NE(dump.find("logical " + std::to_string(left) + " 11 78 22"), std::string::npos) << dump;
+    for (int x : {left, left + 28, left + 56})
+        EXPECT_NE(dump.find("device " + std::to_string(x) + " 11 22 22"), std::string::npos) << dump;
 }
 
 TEST(WindowHintsTest, WindowControlPlatesHoverOneAtATime)
@@ -139,17 +138,20 @@ TEST(WindowHintsTest, WindowControlPlatesHoverOneAtATime)
     window.setContentView(std::move(column));
     window.show();
     // The close and minimize plates beside their glyphs.
+    const bool right = window_controls::onRight();
+    const int closeX = right ? 269 : 9;
+    const int minimizeX = right ? 213 : 37;
     const auto plates = [&] {
         const Image image = window.grab();
-        return std::pair{int(image.pixel(13, 22).r), int(image.pixel(41, 22).r)};
+        return std::pair{int(image.pixel(closeX + 4, 22).r), int(image.pixel(minimizeX + 4, 22).r)};
     };
     const auto [closeRest, minimizeRest] = plates();
-    TestInput::movePointer(window, {48, 22});
+    TestInput::movePointer(window, {double(minimizeX + 11), 22});
     const auto [close, minimize] = plates();
     EXPECT_EQ(close, closeRest);
     EXPECT_LT(minimize, minimizeRest - 4);
-    // The gap between them hovers neither.
-    TestInput::movePointer(window, {34, 22});
+    // The gap next to minimize hovers neither plate.
+    TestInput::movePointer(window, {right ? 238.0 : 34.0, 22});
     EXPECT_EQ(plates(), std::pair(closeRest, minimizeRest));
 }
 
@@ -169,13 +171,17 @@ TEST(WindowHintsTest, ColoredWindowControlGlyphsShowAcrossTheWholeRow)
     window.show();
     // Where the close and minimize glyphs ink: the close plate's middle, and
     // the minimize line, which sits a little above its plate's middle.
+    const bool right = window_controls::onRight();
+    const int closeX = right ? 280 : 20;
+    const int minimizeX = right ? 234 : 43;
+    const int maximizeX = right ? 257 : 66;
     const auto centres = [&] {
         const Image image = window.grab();
-        return std::pair{int(image.pixel(20, 22).r), int(image.pixel(43, 21).r)};
+        return std::pair{int(image.pixel(closeX, 22).r), int(image.pixel(minimizeX, 21).r)};
     };
     const auto [closeRest, minimizeRest] = centres();
-    // The gap between close and minimize, over minimize, and over maximize.
-    for (const double x : {31.5, 43.0, 66.0}) {
+    // A gap in the row, over minimize, and over maximize.
+    for (const double x : {right ? 245.5 : 31.5, double(minimizeX), double(maximizeX)}) {
         SCOPED_TRACE(x);
         TestInput::movePointer(window, {x, 22});
         const auto [close, minimize] = centres();

@@ -766,7 +766,10 @@ void Window::handleConfigure(int width, int height, const WindowStates& states)
     others.activated = m_states.activated;
     if (!(others == m_states))
         damageWhole();
+    const bool fullScreenChanged = states.fullScreen != m_states.fullScreen;
     m_states = states;
+    if (fullScreenChanged)
+        requestLayout();
     // Focus rings and title colours follow isActive(), once the whole batch
     // of configures is in: focus passing to a dialog leaves the family active.
     if (activationChanged)
