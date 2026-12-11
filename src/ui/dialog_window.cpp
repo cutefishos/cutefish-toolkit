@@ -267,15 +267,16 @@ protected:
         double left = kContentPadding;
         m_header->setGeometry({0, 0, width, header});
         if (m_controlsVisible) {
-            x = kControlsEnd + Theme::current().smallSpacing;
-            left = x;
+            left = kControlsEnd + Theme::current().smallSpacing;
+            if (!window_controls::onRight())
+                x = left;
         }
         if (m_back->isVisible()) {
             m_back->setGeometry({x, line, kButton, kButton});
             x += kButton + Theme::current().smallSpacing;
-            left = x;
+            left = std::max(left, x);
         }
-        // Centred on the window: as far from the end as the buttons take at the start.
+        // Keep the title centered and clear of both the back and close buttons.
         m_title->setGeometry({left, line, std::max(0.0, width - 2 * left), kButton});
         if (m_content) {
             const double top = contentTop();

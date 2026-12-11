@@ -100,7 +100,7 @@ TEST(AboutDialogTest, LaysOutTall)
     ASSERT_EQ(controls.size(), 1u);
     EXPECT_EQ(controls[0]->artwork(), "dialog-close");
     const PointF corner = controls[0]->mapToWindow({0, 0});
-    EXPECT_EQ(corner, (PointF{10, 10}));
+    EXPECT_EQ(corner, (PointF{window_controls::onRight() ? 248.0 : 10.0, 10.0}));
     EXPECT_EQ(controls[0]->geometry().width, 22);
 
     View* icon = f.icon();
