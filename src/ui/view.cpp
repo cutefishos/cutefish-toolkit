@@ -183,6 +183,28 @@ void View::setLayered(bool layered)
     m_layered = layered;
 }
 
+void View::setEdgeFade(double top, double bottom)
+{
+    top = std::max(top, 0.0);
+    bottom = std::max(bottom, 0.0);
+    if (top == m_edgeFadeTop && bottom == m_edgeFadeBottom)
+        return;
+    m_edgeFadeTop = top;
+    m_edgeFadeBottom = bottom;
+    invalidateComposite();
+}
+
+void View::setEdgeFadeShape(double left, double right, double cornerRadius)
+{
+    cornerRadius = std::max(cornerRadius, 0.0);
+    if (left == m_edgeFadeLeft && right == m_edgeFadeRight && cornerRadius == m_edgeFadeCorner)
+        return;
+    m_edgeFadeLeft = left;
+    m_edgeFadeRight = right;
+    m_edgeFadeCorner = cornerRadius;
+    invalidateComposite();
+}
+
 void View::setOpaqueLayer(bool opaque)
 {
     if (opaque == m_opaqueLayer)

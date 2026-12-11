@@ -700,8 +700,26 @@ void View::paintTree(Painter& painter, const SkRegion* region)
     // The texture may be larger than what it holds; filtering stays inside.
     const SkCanvas::SrcRectConstraint constraint = exact ? SkCanvas::kFast_SrcRectConstraint
                                                          : SkCanvas::kStrict_SrcRectConstraint;
+    // The edges fade in a layer of their own: the ramp multiplies what the
+    // texture drew, not what lies under it.
+    const bool fades = m_edgeFadeTop > 0 || m_edgeFadeBottom > 0;
+    const SkRect destination = SkRect::Make(bounds);
+    if (fades)
+        canvas->saveLayer(&destination, nullptr);
     canvas->drawImageRect(m_layer->surface->makeImageSnapshot(), SkRect::MakeIWH(bounds.width(), bounds.height()),
-                          SkRect::Make(bounds), sampling, &paint, constraint);
+                          destination, sampling, &paint, constraint);
+    if (fades) {
+        EdgeFade fade;
+        fade.top = destination.top();
+        fade.bottom = destination.bottom();
+        fade.topLength = m_edgeFadeTop * scale;
+        fade.bottomLength = m_edgeFadeBottom * scale;
+        fade.left = m_edgeFadeLeft * scale;
+        fade.right = m_edgeFadeRight * scale;
+        fade.cornerRadius = m_edgeFadeCorner * scale;
+        fadeEdges(canvas, destination, fade);
+        canvas->restore();
+    }
     canvas->restore();
 }
 
