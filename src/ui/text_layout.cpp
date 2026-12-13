@@ -163,6 +163,8 @@ struct Cluster
 struct LaidLine
 {
     TextLayout::Line line;
+    TextLayout::Wrap wrap;
+    double tabStop;
     size_t firstCluster = 0;
     size_t clusterCount = 0;
     // Per cluster of the line, logical order: its left edge and advance.
@@ -295,7 +297,7 @@ struct TextLayoutPrivate
 
     std::vector<LaidLine> lines;
     size_t nextCluster = 0;
-    bool laidOut = false;
+    size_t activeLines = 0;
 
     // Drawing cache: blobs per colour and the underlines, in device pixels
     // from the layout's origin.
@@ -315,6 +317,7 @@ struct TextLayoutPrivate
         shaped = false;
         drawCached = false;
         lines.clear();
+        activeLines = 0;
     }
     const TextFormatRange* formatAt(size_t offset) const;
     void buildDrawCache();
@@ -632,9 +635,8 @@ void TextLayout::setOpaqueColorGlyphs(bool opaque)
 void TextLayout::beginLayout()
 {
     d->shape();
-    d->lines.clear();
+    d->activeLines = 0;
     d->nextCluster = 0;
-    d->laidOut = false;
     d->drawCached = false;
 }
 
@@ -642,10 +644,21 @@ int TextLayout::createLine(double width, PointF position)
 {
     TextLayoutPrivate& p = *d;
     const bool empty = p.clusters.empty();
-    if (p.nextCluster >= p.clusters.size() && !(empty && p.lines.empty()))
+    if (p.nextCluster >= p.clusters.size() && !(empty && !p.activeLines))
         return -1;
 
     const double tabStop = p.tabStop > 0 ? p.tabStop : p.spaceAdvance * 8;
+    if (p.activeLines < p.lines.size()) {
+        LaidLine& previous = p.lines[p.activeLines];
+        if (previous.firstCluster == p.nextCluster && previous.line.width == width
+            && previous.wrap == p.wrap && previous.tabStop == tabStop) {
+            previous.line.position = position;
+            p.nextCluster += previous.clusterCount;
+            p.drawCached = false;
+            return int(p.activeLines++);
+        }
+        p.lines.resize(p.activeLines);
+    }
     const auto tabAdvance = [&](double x) {
         if (tabStop <= 0)
             return 0.0;
@@ -687,6 +700,8 @@ int TextLayout::createLine(double width, PointF position)
     }
 
     LaidLine laid;
+    laid.wrap = p.wrap;
+    laid.tabStop = tabStop;
     laid.firstCluster = first;
     laid.clusterCount = end - first;
     laid.line.textStart = empty ? 0 : p.clusters[first].start;
@@ -749,17 +764,17 @@ int TextLayout::createLine(double width, PointF position)
     p.nextCluster = end;
     p.lines.push_back(std::move(laid));
     p.drawCached = false;
-    return int(p.lines.size()) - 1;
+    return int(p.activeLines++);
 }
 
 void TextLayout::endLayout()
 {
-    d->laidOut = true;
+    d->lines.resize(d->activeLines);
 }
 
 int TextLayout::lineCount() const
 {
-    return int(d->lines.size());
+    return int(d->activeLines);
 }
 
 const TextLayout::Line& TextLayout::lineAt(int index) const
@@ -781,8 +796,8 @@ int TextLayout::lineForTextPosition(size_t offset) const
 double TextLayout::maximumWidth() const
 {
     double widest = 0;
-    for (const LaidLine& line : d->lines)
-        widest = std::max(widest, line.line.naturalTextWidth);
+    for (size_t i = 0; i < d->activeLines; ++i)
+        widest = std::max(widest, d->lines[i].line.naturalTextWidth);
     return widest;
 }
 
@@ -896,7 +911,8 @@ void TextLayoutPrivate::buildDrawCache()
         pending.push_back({color, {}});
         return pending.back();
     };
-    for (const LaidLine& laid : lines) {
+    for (size_t i = 0; i < activeLines; ++i) {
+        const LaidLine& laid = lines[i];
         const double baseline = std::round((laid.line.position.y + laid.line.ascent) * drawScale);
         for (size_t k = 0; k < laid.clusterCount; ++k) {
             const Cluster& cluster = clusters[laid.firstCluster + k];

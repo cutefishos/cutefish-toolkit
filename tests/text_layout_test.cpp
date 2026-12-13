@@ -99,6 +99,37 @@ TEST(TextLayoutTest, CaretSnapsToGraphemes)
     EXPECT_EQ(layout.xToCursor(0, 5), 3u);
 }
 
+TEST(TextLayoutTest, RepositioningLinesKeepsOnlyTheMatchingPrefix)
+{
+    TextLayout layout("a\tb long words for wrapping", kMono);
+    layout.setTabStopDistance(40);
+    const auto first = layOut(layout, 64);
+    ASSERT_GT(first.size(), 1u);
+    const double caret = layout.cursorToX(0, 1);
+
+    layout.beginLayout();
+    EXPECT_EQ(layout.lineCount(), 0);
+    EXPECT_EQ(layout.maximumWidth(), 0);
+    ASSERT_EQ(layout.createLine(64, {12, 17}), 0);
+    EXPECT_EQ(layout.lineCount(), 1);
+    EXPECT_DOUBLE_EQ(layout.cursorToX(0, 1), caret + 12);
+    EXPECT_DOUBLE_EQ(layout.lineAt(0).position.y, 17);
+    ASSERT_EQ(layout.createLine(10000, {0, 42}), 1);
+    EXPECT_EQ(layout.createLine(10000, {}), -1);
+    layout.endLayout();
+
+    layout.setTabStopDistance(24);
+    layout.setWrap(TextLayout::Wrap::None);
+    layout.beginLayout();
+    ASSERT_EQ(layout.createLine(64, {}), 0);
+    EXPECT_DOUBLE_EQ(layout.cursorToX(0, 2), 24);
+    EXPECT_EQ(layout.createLine(64, {}), -1);
+    layout.endLayout();
+    layout.setText("");
+    EXPECT_EQ(layOut(layout, 64).size(), 1u);
+    EXPECT_EQ(layOut(layout, 64).size(), 1u);
+}
+
 TEST(TextLayoutTest, LinesHaveTheirOwnWidthsAndPositions)
 {
     if (!monoInstalled())
