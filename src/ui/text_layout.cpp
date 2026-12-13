@@ -208,13 +208,14 @@ public:
         run.bold = m_bold;
         run.italic = m_italic;
         const int runIndex = int(m_runs.size());
-        run.glyphs.assign(m_glyphs.begin(), m_glyphs.begin() + long(count));
+        run.glyphs = std::move(m_glyphs);
         run.x.resize(count);
         run.y.resize(count);
         // Glyphs grouped by cluster value, in the run's (visual) order.
         size_t i = 0;
-        std::vector<Cluster>& made = m_made;
-        made.clear();
+        const size_t first = m_clusters.size();
+        if (m_clusters.empty())
+            m_clusters.reserve(count);
         while (i < count) {
             const uint32_t value = m_clusterIndices[i];
             size_t j = i;
@@ -233,29 +234,19 @@ public:
             }
             cluster.glyphCount = j - i;
             cluster.advance = pen;
-            made.push_back(cluster);
+            m_clusters.push_back(cluster);
             i = j;
         }
         // Logical order: right to left runs come reversed.
         if (m_level & 1)
-            std::reverse(made.begin(), made.end());
+            std::reverse(m_clusters.begin() + first, m_clusters.end());
         // Ends from the next cluster's start, in logical order.
-        for (size_t k = 0; k < made.size(); ++k)
-            made[k].end = k + 1 < made.size() ? made[k + 1].start : m_base + info.utf8Range.end();
+        for (size_t k = first; k < m_clusters.size(); ++k)
+            m_clusters[k].end = k + 1 < m_clusters.size() ? m_clusters[k + 1].start : m_base + info.utf8Range.end();
         m_runs.push_back(std::move(run));
-        m_pending.insert(m_pending.end(), made.begin(), made.end());
     }
 
     void commitLine() override {}
-
-    // Clusters of all runs, in logical order.
-    void finish()
-    {
-        const auto byStart = [](const Cluster& a, const Cluster& b) { return a.start < b.start; };
-        if (!std::is_sorted(m_pending.begin(), m_pending.end(), byStart))
-            std::sort(m_pending.begin(), m_pending.end(), byStart);
-        m_clusters.insert(m_clusters.end(), m_pending.begin(), m_pending.end());
-    }
 
 private:
     std::vector<GlyphRun>& m_runs;
@@ -270,8 +261,6 @@ private:
     std::vector<SkPoint> m_positions;
     std::vector<SkPoint> m_offsets;
     std::vector<uint32_t> m_clusterIndices;
-    std::vector<Cluster> m_pending;
-    std::vector<Cluster> m_made;
 };
 
 } // namespace
@@ -370,6 +359,8 @@ void TextLayoutPrivate::shape()
     // UTF-16, for ICU and the line break rules, and the way back to UTF-8.
     std::u16string utf16;
     std::vector<size_t> utf8Of;
+    utf16.reserve(text.size());
+    utf8Of.reserve(text.size() + 1);
     std::vector<size_t> utf16Of(text.size() + 1, 0);
     {
         int32_t i = 0;
@@ -526,7 +517,6 @@ void TextLayoutPrivate::shape()
             s_shaper->shape(text.data() + i, length, fontRuns, bidiRuns, *script, language, nullptr, 0,
                             std::numeric_limits<SkScalar>::max(), &collector);
         }
-        collector.finish();
         i = end;
     }
     const auto byStart = [](const Cluster& a, const Cluster& b) { return a.start < b.start; };
@@ -670,6 +660,7 @@ int TextLayout::createLine(double width, PointF position)
     double x = 0;
     size_t lastBreak = first;
     std::vector<double> advances;
+    advances.reserve(std::min<size_t>(p.clusters.size() - first, 64));
     if (!empty) {
         for (size_t k = first; k < p.clusters.size(); ++k) {
             const Cluster& cluster = p.clusters[k];
@@ -748,13 +739,13 @@ int TextLayout::createLine(double width, PointF position)
         }
     }
     laid.left.assign(laid.clusterCount, 0);
-    laid.advance = advances;
     double pen = 0;
     for (size_t index : order) {
         laid.left[index] = pen;
         pen += advances[index];
     }
 
+    laid.advance = std::move(advances);
     p.nextCluster = end;
     p.lines.push_back(std::move(laid));
     p.drawCached = false;
