@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 #include "ui/drag.h"
 #include "wayland/selection.h"
@@ -71,6 +72,7 @@ private:
     // The drag over one of our surfaces.
     std::unordered_map<wl_data_offer*, uint32_t> m_offerActions;
     std::shared_ptr<WaylandDropOffer> m_dropOffer;
+    std::vector<std::shared_ptr<WaylandDropOffer>> m_finishingOffers;
     ShellSurface* m_dropShell = nullptr;
     uint32_t m_dropSerial = 0;
     uint32_t m_acceptedAction = 0;
