@@ -12,9 +12,13 @@ namespace cutefish::ui {
 
 class Painter;
 
-// The close, minimize and maximize controls at a window's start, for the
-// toolkit's headers and for frames drawn outside a toolkit window.
+// Shared artwork and preferences for client and server window controls.
 namespace window_controls {
+
+// The user's preferred side. The original left layout is the default.
+bool onRight();
+// Persists the preference and updates open windows. False on write failure.
+bool setOnRight(bool right);
 
 inline constexpr double kButton = 22;
 inline constexpr double kSpacing = 6;

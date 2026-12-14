@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "base/event_loop.h"
+#include "base/file.h"
+#include "base/paths.h"
 #include "ui/application.h"
 #include "ui/dialog_window.h"
 #include "ui/keys.h"
@@ -30,6 +32,14 @@
 
 using namespace cutefish::ui;
 
+static PointF maximizeCenter(const WindowHeader* header)
+{
+    const View* row = header->children().back().get();
+    const View* maximize = row->children().back().get();
+    const auto size = maximize->geometry().size();
+    return maximize->mapToWindow({size.width / 2, size.height / 2});
+}
+
 TEST(WindowTest, HeaderDoubleClickTogglesMaximized)
 {
     Window window;
@@ -47,8 +57,7 @@ TEST(WindowTest, HeaderDoubleClickTogglesMaximized)
     TestInput::click(window, {250, 20});
     EXPECT_TRUE(window.states().maximized);
     EXPECT_EQ(changes, 1);
-    // The maximize button, third from the start, restores.
-    TestInput::click(window, {9 + 2 * (22 + 1) + 11, 20});
+    TestInput::click(window, maximizeCenter(header));
     EXPECT_FALSE(window.states().maximized);
 }
 
@@ -62,10 +71,11 @@ TEST(WindowTest, TabBarTrackDoubleClickTogglesMaximized)
     window.show();
     bar->insertTab(0, "Tab");
     window.grab();
-    ASSERT_LT(bar->geometry().x + bar->trackWidth(), 850);
+    const double blank = bar->geometry().right() - 10;
+    ASSERT_LT(bar->geometry().x + bar->trackWidth(), blank);
 
-    TestInput::click(window, {850, 20});
-    TestInput::click(window, {850, 20});
+    TestInput::click(window, {blank, 20});
+    TestInput::click(window, {blank, 20});
     EXPECT_TRUE(window.states().maximized);
 }
 
@@ -182,6 +192,86 @@ TEST(WindowTest, HeldPresentationShowsNothingNew)
     EXPECT_FALSE(TestInput::presentFrame(window, start + 32'000'000).isNull());
 }
 
+TEST(WindowTest, HeaderInsetsFollowTheControlsOnEitherSide)
+{
+    const Theme savedTheme = Theme::current();
+    const bool savedSide = window_controls::onRight();
+    Window window;
+    auto column = std::make_unique<Column>();
+    WindowHeader* bar = column->addChild<WindowHeader>();
+    bar->setLayoutHints({.fillWidth = true});
+    View* content = bar->setContent<View>();
+    window.resize({260, 160});
+    window.setScale(1.25);
+    window.setContentView(std::move(column));
+    window.show();
+    const View* row = bar->children().back().get();
+    const auto& buttons = row->children();
+    ASSERT_EQ(buttons.size(), 3u);
+    for (bool right : {true, false}) {
+        ASSERT_TRUE(window_controls::setOnRight(right));
+        for (bool colored : {true, false}) {
+            Theme theme = colored ? Theme::dark() : Theme::light();
+            theme.coloredWindowControls = colored;
+            Theme::setCurrent(theme);
+            bar->setMinimizeVisible(true);
+            window.grab();
+            const double gap = colored ? 1 : 6;
+            const double rowWidth = 66 + 2 * gap;
+            EXPECT_EQ(row->geometry().x, right ? 260 - 9 - rowWidth : 9);
+            EXPECT_EQ(buttons[0]->geometry().x, right ? 44 + 2 * gap : 0); // Close
+            EXPECT_EQ(buttons[1]->geometry().x, right ? 0 : 22 + gap); // Minimize
+            EXPECT_EQ(buttons[2]->geometry().x, right ? 22 + gap : 44 + 2 * gap); // Maximize
+            const double inset = 9 + rowWidth + gap;
+            EXPECT_EQ(bar->leadingInset(), right ? 0 : inset);
+            EXPECT_EQ(bar->trailingInset(), right ? inset : 0);
+            EXPECT_EQ(content->geometry(), (RectF{right ? 0 : inset, 0, 260 - inset, 40}));
+
+            bar->setMinimizeVisible(false);
+            window.grab();
+            EXPECT_EQ(bar->leadingInset() + bar->trailingInset(), 9 + 44 + 2 * gap);
+            bar->setContentUnderButtons(true);
+            window.grab();
+            EXPECT_EQ(content->geometry(), (RectF{0, 0, 260, 40}));
+            bar->setContentUnderButtons(false);
+        }
+    }
+
+    bar->setCloseOnly(true);
+    int closes = 0;
+    window.onCloseRequested = [&] { ++closes; };
+    for (bool right : {true, false}) {
+        ASSERT_TRUE(window_controls::setOnRight(right));
+        window.grab();
+        EXPECT_EQ(bar->leadingInset() + bar->trailingInset(), 38);
+        TestInput::click(window, {right ? 239.0 : 21.0, 21});
+    }
+    EXPECT_EQ(closes, 2);
+
+    TestInput::configure(window, 260, 160, {.fullScreen = true});
+    window.grab();
+    EXPECT_FALSE(row->isVisible());
+    EXPECT_EQ(bar->leadingInset() + bar->trailingInset(), 0);
+    TestInput::configure(window, 260, 160, {});
+    window.grab();
+    EXPECT_TRUE(row->isVisible());
+
+    bar->setCloseVisible(false);
+    window.grab();
+    EXPECT_EQ(bar->leadingInset() + bar->trailingInset(), 0);
+    EXPECT_EQ(content->geometry(), (RectF{0, 0, 260, 40}));
+    // A replacement written by another process is picked up by open windows.
+    bar->setCloseVisible(true);
+    ASSERT_TRUE(cutefish::base::file::writeAtomically(
+            cutefish::base::paths::cutefishConfig("window-controls"), "right\n"));
+    Application::instance()->loop().dispatch();
+    window.grab();
+    EXPECT_EQ(bar->leadingInset(), 0);
+    EXPECT_EQ(bar->trailingInset(), 38);
+    Theme::setCurrent(savedTheme);
+    EXPECT_TRUE(window_controls::setOnRight(savedSide));
+}
+
 // FishUI puts the buttons' row in a RowLayout cell after a start margin item:
 // the row starts on a whole logical pixel, a half rounding up, while the
 // buttons keep the fractional top margin. Plates sit 6 apart, colored dots 1.
@@ -219,11 +309,12 @@ TEST(WindowTest, HeaderButtonsStartOnAWholePixel)
         ASSERT_EQ(buttons.size(), 3u);
         SCOPED_TRACE(margin);
         SCOPED_TRACE(colored);
-        EXPECT_EQ(rows[0]->geometry(), (RectF{rowX, margin + 5, row, 22}));
-        EXPECT_EQ(buttons[0], (RectF{0, 0, 22, 22}));
-        EXPECT_EQ(buttons[1].x, 22 + spacing);
-        EXPECT_EQ(buttons[2].x, 44 + 2 * spacing);
-        EXPECT_EQ(content->geometry().x, rowX + row + spacing);
+        const bool right = window_controls::onRight();
+        EXPECT_EQ(rows[0]->geometry(), (RectF{right ? 1100 - rowX - row : rowX, margin + 5, row, 22}));
+        EXPECT_EQ(buttons[right ? 1 : 0], (RectF{0, 0, 22, 22}));
+        EXPECT_EQ(buttons[right ? 2 : 1].x, 22 + spacing);
+        EXPECT_EQ(buttons[right ? 0 : 2].x, 44 + 2 * spacing);
+        EXPECT_EQ(content->geometry().x, right ? 0 : rowX + row + spacing);
         EXPECT_EQ(content->geometry().width, 1100 - (rowX + row + spacing));
     }
     Theme::setCurrent(saved);
@@ -360,12 +451,13 @@ TEST(WindowTest, HeaderDragFromViewsInItMovesTheWindow)
     window.setContentView(std::move(column));
     window.show();
     window.grab();
-    const PointF maximizeButton = {9 + 2 * (22 + 1) + 11, 20};
+    const PointF maximizeButton = maximizeCenter(header);
 
     // The header itself moves at once.
-    TestInput::movePointer(window, {350, 20});
-    TestInput::press(window, {350, 20});
-    TestInput::release(window, {350, 20});
+    const PointF blank = row->mapToWindow({225, 20});
+    TestInput::movePointer(window, blank);
+    TestInput::press(window, blank);
+    TestInput::release(window, blank);
     EXPECT_EQ(TestInput::moveRequests(window), 1);
 
     // A wobble within the drag distance is still a click.
@@ -378,14 +470,14 @@ TEST(WindowTest, HeaderDragFromViewsInItMovesTheWindow)
     EXPECT_EQ(TestInput::moveRequests(window), 2);
     EXPECT_TRUE(window.states().maximized);
 
-    dragBy(window, {153, 20}, {30, 0});
+    dragBy(window, row->moving->mapToWindow({60, 20}), {30, 0});
     EXPECT_EQ(TestInput::moveRequests(window), 3);
     EXPECT_EQ(row->moving->presses, 1);
     EXPECT_EQ(row->moving->releasesInside, 0);
     EXPECT_EQ(row->moving->releasesOutside, 1);
 
     // A view that keeps its drags, and one outside the header, move nothing.
-    dragBy(window, {243, 20}, {30, 0});
+    dragBy(window, row->still->mapToWindow({50, 20}), {30, 0});
     EXPECT_EQ(row->still->releasesInside, 1);
     dragBy(window, {200, 150}, {30, 0});
     EXPECT_EQ(outside->releasesInside, 1);
@@ -393,7 +485,8 @@ TEST(WindowTest, HeaderDragFromViewsInItMovesTheWindow)
 
     // Nor does anything while full screen.
     window.setFullScreen(true);
-    dragBy(window, {133, 20}, {30, 0});
+    window.grab();
+    dragBy(window, row->moving->mapToWindow({40, 20}), {30, 0});
     EXPECT_EQ(TestInput::moveRequests(window), 3);
     EXPECT_EQ(row->moving->releasesInside, 1);
 }
@@ -908,8 +1001,9 @@ TEST(WindowTest, ConfirmDialogClosesFromItsCornerOnlyWithoutCancel)
         dialog.show();
         Window* window = dialog.window();
         window->grab();
-        // Where the window's close button is: 8 from the top and the start, in the 32-pixel slot.
-        TestInput::click(*window, {8 + 16, 8 + 16});
+        // The close button is in the corner on the chosen side.
+        const double x = window_controls::onRight() ? window->size().width - 24 : 24;
+        TestInput::click(*window, {x, 24});
         EXPECT_EQ(rejected, !cancel);
     }
 }

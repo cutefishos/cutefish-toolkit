@@ -14,14 +14,14 @@ namespace cutefish::ui {
 class HeaderButton;
 
 // A window header: a bar that moves the window, toggles maximize on a
-// double click, and holds the window buttons at its start (close, minimize,
-// maximize), with room for a title or tools after them.
+// double click, and holds the window buttons on the user's chosen side,
+// with room for a title or tools beside them.
 class WindowHeader : public View
 {
 public:
     explicit WindowHeader(double height = 40);
 
-    // Fills the bar after the buttons.
+    // Fills the bar between the reserved insets.
     void setContentView(std::unique_ptr<View> view);
     template<typename T, typename... Args>
     T* setContent(Args&&... args)
@@ -59,8 +59,10 @@ public:
     // The content spans the whole bar and lies under the buttons, for windows
     // whose sidebar runs beneath them.
     void setContentUnderButtons(bool under);
-    // The width taken by the margin and the buttons, as of the last layout.
+    // Reserved space on the physical left and right, as of the last layout.
+    // These include the gap after the controls and are zero on an empty side.
     double leadingInset() const { return m_leadingInset; }
+    double trailingInset() const;
     // The buttons' top edge, as of the last layout, for content that lines up
     // with them.
     double buttonsTop() const;
