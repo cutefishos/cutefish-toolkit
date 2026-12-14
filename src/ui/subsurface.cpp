@@ -286,6 +286,19 @@ void Subsurface::setStacking(Stacking stacking)
         d->window->scheduleFrame();
 }
 
+void Subsurface::restack()
+{
+    if (!d->subsurface || !d->parent)
+        return;
+    wl_surface* parentSurface = d->parent->shell()->surface();
+    if (d->stacking == Stacking::Below)
+        wl_subsurface_place_below(d->subsurface, parentSurface);
+    else
+        wl_subsurface_place_above(d->subsurface, parentSurface);
+    if (d->window)
+        d->window->scheduleFrame();
+}
+
 void Subsurface::setBufferScale(double scale)
 {
     if (scale == d->bufferScale)
