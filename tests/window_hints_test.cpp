@@ -33,6 +33,7 @@ TEST(SubsurfaceTest, HeadlessWindowsHaveNone)
     EXPECT_FALSE(subsurface.waitForFrame(0));
     EXPECT_FALSE(subsurface.makeCurrent());
     subsurface.setStacking(Subsurface::Stacking::Above);
+    subsurface.restack();
     subsurface.setBufferScale(2);
     EXPECT_TRUE(subsurface.beginFrame().isEmpty());
     EXPECT_FALSE(subsurface.isValid());

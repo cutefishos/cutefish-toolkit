@@ -27,7 +27,7 @@ static ShellSurface* shellFor(wl_surface* surface)
 }
 
 // A wl_data_offer of a drag, as views read it.
-class WaylandDropOffer final : public DropOffer
+class WaylandDropOffer final : public DropOffer, public std::enable_shared_from_this<WaylandDropOffer>
 {
 public:
     WaylandDropOffer(DataDevice& device, wl_data_offer* offer, std::vector<std::string> types, uint32_t actions)
@@ -53,16 +53,29 @@ public:
     {
         int fds[2];
         if (!m_offer || std::find(m_types.begin(), m_types.end(), mimeType) == m_types.end()
-            || pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0) {
+            || pipe2(fds, O_CLOEXEC) < 0) {
             m_device.m_loop.post([done = std::move(done)] { done({}); });
             return;
         }
         wl_data_offer_receive(m_offer, mimeType.c_str(), fds[1]);
         close(fds[1]);
         m_device.m_connection.flush();
-        readFromPipe(m_device.m_loop, fds[0], [done = std::move(done)](std::optional<std::string> data) {
+        ++m_reads;
+        auto complete = [weak = weak_from_this(), done = std::move(done)](std::optional<std::string> data) {
+            if (auto offer = weak.lock())
+                offer->readCompleted();
             done(data.value_or(std::string()));
-        });
+        };
+        readFromPipe(m_device.m_loop, fds[0], std::move(complete));
+    }
+
+    void finish()
+    {
+        // Sources may cancel outstanding writes as soon as they receive finish.
+        if (m_reads)
+            m_device.m_finishingOffers.push_back(shared_from_this());
+        else
+            wl_data_offer_finish(m_offer);
     }
 
     wl_data_offer* offer() const { return m_offer; }
@@ -70,6 +83,13 @@ public:
     void setAction(uint32_t action) { m_action = action; }
 
 private:
+    void readCompleted()
+    {
+        if (--m_reads == 0 && std::erase(m_device.m_finishingOffers, shared_from_this()))
+            wl_data_offer_finish(m_offer);
+    }
+
+    int m_reads = 0;
     DataDevice& m_device;
     wl_data_offer* m_offer;
     std::vector<std::string> m_types;
@@ -178,7 +198,7 @@ struct DataDeviceListeners
             // after an ask included.
             if (action != offer->action())
                 wl_data_offer_set_actions(wire, action, action);
-            wl_data_offer_finish(wire);
+            offer->finish();
         }
         self->endTarget();
     }
@@ -266,6 +286,7 @@ DataDevice::~DataDevice()
 {
     m_dropShell = nullptr;
     m_dropOffer.reset();
+    m_finishingOffers.clear();
     if (m_dragSource) {
         // No callback: the application is going.
         m_drag.onFinished = nullptr;

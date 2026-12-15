@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <fcntl.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -109,6 +110,7 @@ public:
     }
 
     int clientFd = -1;
+    std::atomic<int> transferFd = -1;
 
 private:
     struct Global
@@ -142,6 +144,8 @@ private:
             std::lock_guard lock(m_mutex);
             if (std::string_view(message->name) == "set_actions")
                 m_offerRequests.emplace_back(arguments[0].u, arguments[1].u);
+            else if (std::string_view(message->name) == "receive")
+                transferFd = arguments[1].h;
             else if (std::string_view(message->name) == "finish")
                 m_offerRequests.emplace_back(0, 0);
         }
@@ -217,10 +221,13 @@ public:
     void dragLeave() override { ++left; }
     uint32_t drop() override
     {
+        if (receive)
+            offer->read("text/uri-list", receive);
         picked = offer ? offer->action() : NoAction;
         return takenDropAction(answer, picked);
     }
 
+    std::function<void(std::string)> receive;
     uint32_t answer = 0;
     DropOffer* offer = nullptr;
     uint32_t picked = NoAction;
@@ -368,4 +375,38 @@ TEST(DataDeviceTest, ASingleActionIsBothTheMaskAndThePreference)
     });
     settle(compositor, connection->display());
     EXPECT_EQ(compositor.offerRequests(), (Requests{{CopyAction, CopyAction}, {CopyAction, NoAction}}));
+}
+
+TEST(DataDeviceTest, DropFinishesAfterTheSourceClosesTheTransfer)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    auto connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+    DragTarget target;
+    target.answer = CopyAction;
+    std::string received;
+    target.receive = [&](std::string data) { received = std::move(data); };
+    auto shell = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    connection->flush();
+    settle(compositor, connection->display());
+    enterWithOffer(compositor);
+    settle(compositor, connection->display());
+    compositor.post([](FakeCompositor& self) {
+        wl_data_offer_send_action(self.last(wl_data_offer_interface), CopyAction);
+        wl_data_device_send_drop(self.last(wl_data_device_interface));
+    });
+    settle(compositor, connection->display());
+    const int fd = compositor.transferFd.exchange(-1);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(fcntl(fd, F_GETFL) & O_NONBLOCK, 0);
+    EXPECT_EQ(compositor.offerRequests().size(), 1u);
+    const std::string data = "file:///photo.png";
+    EXPECT_EQ(write(fd, data.data(), data.size()), ssize_t(data.size()));
+    close(fd);
+    loop.dispatch();
+    settle(compositor, connection->display());
+    EXPECT_EQ(received, data);
+    using Requests = std::vector<std::pair<uint32_t, uint32_t>>;
+    EXPECT_EQ(compositor.offerRequests(), (Requests{{CopyAction, CopyAction}, {0, 0}}));
 }
