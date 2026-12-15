@@ -107,6 +107,14 @@ void ScrollView::setElastic(bool elastic)
         d->instance->setElastic(elastic);
 }
 
+void ScrollView::setVerticalBarMargin(double margin)
+{
+    if (margin == m_verticalBarMargin)
+        return;
+    m_verticalBarMargin = margin;
+    requestLayout();
+}
+
 void ScrollView::setVerticalBarPadding(double top, double bottom)
 {
     m_verticalBarTop = top;
@@ -226,8 +234,8 @@ void ScrollView::layout()
         m_contentSize = {};
     }
 
-    m_verticalBar->setGeometry({bounds.width - ScrollBar::thickness, 0, ScrollBar::thickness,
-                                bounds.height});
+    m_verticalBar->setGeometry({bounds.width - ScrollBar::thickness - m_verticalBarMargin, 0,
+                                ScrollBar::thickness, bounds.height});
     m_horizontalBar->setGeometry({0, bounds.height - ScrollBar::thickness, bounds.width,
                                   ScrollBar::thickness});
     m_verticalBar->setVisible(m_vertical && m_verticalPolicy != BarPolicy::AlwaysOff);

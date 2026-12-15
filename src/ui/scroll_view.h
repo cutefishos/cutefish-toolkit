@@ -43,6 +43,9 @@ public:
     // The vertical bar's track starts and ends this far in, as a ScrollBar's
     // topPadding and bottomPadding, e.g. to stop under a floating header.
     void setVerticalBarPadding(double top, double bottom);
+    // The vertical bar sits this far in from the right edge, e.g. inside the
+    // plate a view wider than it stands on.
+    void setVerticalBarMargin(double margin);
     // Clips to corners of this radius, those of the rounded plate it fills,
     // and keeps the bars' handles clear of them.
     void setCornerRadius(double radius);
@@ -96,6 +99,7 @@ private:
     bool m_barsBelow = false;
     double m_cornerRadius = 0;
     double m_bottomCornerRadius = 0;
+    double m_verticalBarMargin = 0;
     double m_verticalBarTop;
     double m_verticalBarBottom;
     BarPolicy m_verticalPolicy = BarPolicy::AsNeeded;
