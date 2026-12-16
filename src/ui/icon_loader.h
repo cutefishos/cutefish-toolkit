@@ -1,3 +1,4 @@
+#include <mutex>
 // SPDX-FileCopyrightText: 2026 Reion Wong <reionwong@gmail.com>
 // SPDX-License-Identifier: BSD-3-Clause
 
@@ -144,6 +145,7 @@ private:
     sk_sp<SkImage> cached(const std::string& key);
     void store(const std::string& key, sk_sp<SkImage> image);
 
+    mutable std::mutex m_themeMutex;
     std::unordered_map<std::string, IconTheme> m_themes;
     std::unordered_map<std::string, Resolved> m_paths;
     // Least recently used last.

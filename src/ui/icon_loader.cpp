@@ -693,6 +693,7 @@ std::vector<IconLoader::GtkCache::Image> IconLoader::GtkCache::lookup(const std:
 
 IconLoader::IconTheme& IconLoader::theme(const std::string& name)
 {
+    std::lock_guard<std::mutex> lock(m_themeMutex);
     IconTheme& theme = m_themes[name];
     if (theme.loaded) {
         // Installing the first Flatpak application creates its icon directory.
