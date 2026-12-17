@@ -724,6 +724,7 @@ std::string Window::layoutDump() const
 
 void Window::handleConfigure(int width, int height, const WindowStates& states)
 {
+    const std::shared_ptr<Window*> self = m_self;
     const bool constrained = states.maximized || states.fullScreen || states.tiled;
     const bool wasConstrained = m_states.maximized || m_states.fullScreen || m_states.tiled;
     if (constrained && !wasConstrained)
@@ -774,8 +775,12 @@ void Window::handleConfigure(int width, int height, const WindowStates& states)
     m_configured = true;
     if (maximizedChanged)
         saveMaximized();
-    if (changed && onStatesChanged)
+    if (changed && onStatesChanged) {
         onStatesChanged();
+        // A program closes windows from its handlers.
+        if (!*self)
+            return;
+    }
     m_needsFrame = true;
     m_configureUnanswered = true;
     if (m_platform->isEmbedded()) {

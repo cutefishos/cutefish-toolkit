@@ -833,6 +833,19 @@ TEST(WindowTest, WindowClosedByAnActivationHandlerIsNotUpdated)
     EXPECT_EQ(dialogUpdates, 0);
 }
 
+// A window closed by its own states handler is not touched by the configure
+// that called it.
+TEST(WindowTest, WindowClosedByItsStatesHandlerEndsTheConfigure)
+{
+    auto window = std::make_unique<Window>();
+    window->resize({200, 100});
+    window->show();
+    window->onStatesChanged = [&window] { window.reset(); };
+
+    TestInput::configure(*window, 200, 100, {.maximized = true});
+    EXPECT_EQ(window, nullptr);
+}
+
 // A window stays active while its dialog has the focus.
 TEST(WindowTest, ParentStaysActiveWhileItsDialogIsFocused)
 {
