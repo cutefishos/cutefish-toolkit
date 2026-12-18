@@ -38,7 +38,8 @@ public:
     bool isShown() const { return m_window != nullptr; }
     Window* window() const { return m_window.get(); }
 
-    // A link click opens the link with this; unset, xdg-open runs.
+    // A link click opens the link with this; unset, the application the
+    // desktop has for the link opens it.
     std::function<void(const std::string& link)> onLinkActivated;
     std::function<void()> onClosed;
 

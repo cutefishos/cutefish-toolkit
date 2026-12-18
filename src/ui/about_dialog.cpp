@@ -11,6 +11,7 @@
 #include "include/core/SkImage.h"
 
 #include "base/event_loop.h"
+#include "base/mime_apps.h"
 #include "base/process.h"
 #include "ui/application.h"
 #include "ui/color_provider.h"
@@ -125,12 +126,24 @@ public:
         m_description->setTextAlignment(Label::TextAlignment::Center);
         m_description->setWrap(true);
         m_link->setSpans({{dialog->m_link, 0, ColorId::Highlight, false, true, dialog->m_link}});
-        m_link->onClicked = [dialog] {
+        m_link->onClicked = [this, dialog] {
             const std::string url = dialog->m_link;
-            if (dialog->onLinkActivated)
+            if (dialog->onLinkActivated) {
                 dialog->onLinkActivated(url);
+                return;
+            }
+            // The desktop's lists can name an application bundle, which
+            // xdg-open cannot start.
+            const auto open = [url](const std::string& token) {
+                base::mimeapps::openUri(url, token, [url](bool started) {
+                    if (!started)
+                        base::Process::startDetached("xdg-open", {url});
+                });
+            };
+            if (window())
+                window()->requestActivationToken(open);
             else
-                base::Process::startDetached("xdg-open", {url});
+                open({});
         };
     }
 
