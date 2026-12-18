@@ -54,6 +54,8 @@ TEST(MimeDatabaseTest, ResolvesAliasesAndParents)
     EXPECT_EQ(mime::parents("image/png"), std::vector<std::string>{"application/octet-stream"});
     EXPECT_TRUE(mime::parents("inode/directory").empty());
     EXPECT_TRUE(mime::parents("application/octet-stream").empty());
+    // A link scheme nothing handles is no file for a byte editor to open.
+    EXPECT_TRUE(mime::parents("x-scheme-handler/ssh").empty());
 }
 
 TEST_F(MimeAppsTest, ListsLiveInTheConfigHome)

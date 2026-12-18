@@ -115,7 +115,7 @@ std::vector<std::string> parents(std::string_view name)
     if (group == "text" && type != "text/plain")
         return {"text/plain"};
     if (group != "inode" && group != "all" && group != "fonts" && group != "print" && group != "uri"
-        && type != "application/octet-stream")
+        && group != "x-scheme-handler" && type != "application/octet-stream")
         return {"application/octet-stream"};
     return {};
 }
