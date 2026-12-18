@@ -257,3 +257,46 @@ TEST_F(MimeAppsTest, OpensAUriThroughTheApplicationRuntime)
     EXPECT_EQ(arguments, std::vector<std::string> {"https://cutefish.org/"});
     EXPECT_EQ(token, "token-1");
 }
+
+// An installed bundle that opens a scheme is one of its applications, and a
+// list naming it by its path chooses it, so links open in it.
+TEST_F(MimeAppsTest, OffersBundlesThatOpenAScheme)
+{
+    EventLoop loop;
+    fs::create_directories(path("applications"));
+    fs::create_directories(path("bundles/Browser.app/Contents"));
+    std::ofstream(path("applications/runner.desktop"))
+            << "[Desktop Entry]\nType=Application\nName=Runner\nExec=" << path("never-run")
+            << " %f\nMimeType=application/x-apple-app;\nNoDisplay=true\n";
+    std::ofstream(path("applications/web.desktop"))
+            << "[Desktop Entry]\nType=Application\nName=Web\nExec=" << path("never-run")
+            << " %u\nMimeType=x-scheme-handler/http;x-scheme-handler/https;\n";
+    std::ofstream(path("bundles/Browser.app/Contents/Info.plist"))
+            << "<plist version=\"1.0\"><dict><key>CFBundleName</key><string>Browser</string>"
+               "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key>"
+               "<array><string>http</string><string>https</string></array></dict></array></dict></plist>";
+    ApplicationRegistry::setInstance(loop,
+                                     ApplicationRegistry::create(loop, {path("applications")}, {path("bundles")}));
+    ApplicationRegistry& registry = ApplicationRegistry::instance();
+    Timer timeout(&loop);
+    timeout.setSingleShot(true);
+    timeout.onTimeout = [&loop] { loop.quit(); };
+    Subscription loaded = registry.changed.connect([&] {
+        if (!registry.isLoading())
+            loop.quit();
+    });
+    if (registry.isLoading()) {
+        timeout.start(std::chrono::seconds(5));
+        loop.run();
+    }
+    ASSERT_FALSE(registry.isLoading());
+
+    const std::string bundle = path("bundles/Browser.app");
+    const std::vector<std::string> apps = mimeapps::applications("x-scheme-handler/HTTPS", {path("mimeapps.list")});
+    EXPECT_NE(std::find(apps.begin(), apps.end(), bundle), apps.end());
+    EXPECT_NE(std::find(apps.begin(), apps.end(), path("applications/web.desktop")), apps.end());
+
+    ASSERT_TRUE(mimeapps::setDefault(path("mimeapps.list"), "x-scheme-handler/https", bundle));
+    EXPECT_EQ(mimeapps::defaultApplication({path("mimeapps.list")}, "x-scheme-handler/https"), bundle);
+    EXPECT_EQ(mimeapps::chosenApplication({path("mimeapps.list")}, "x-scheme-handler/http"), "");
+}

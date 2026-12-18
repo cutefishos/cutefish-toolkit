@@ -30,7 +30,7 @@ std::string bundleOfProgram(const std::string& program);
 // the documents to open after it: named by CFBundleDisplayName, CFBundleName
 // or the folder's own name, its icon Contents/Resources/<CFBundleIconFile>,
 // its MIME types those of its document types, "group/*" standing for a
-// whole group. Nothing when the folder holds no Info.plist that can be read.
+// whole group, and x-scheme-handler/<scheme> for each URL scheme it opens. Nothing when the folder holds no Info.plist that can be read.
 std::optional<DesktopEntry> read(const std::string& path, const DesktopEntry& handler);
 // Whether a bundle's entry opens files of the type: the type is one of its
 // MIME types or descends from one, or is in a group it opens.

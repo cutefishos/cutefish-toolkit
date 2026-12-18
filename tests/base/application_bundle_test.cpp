@@ -240,6 +240,68 @@ TEST(ApplicationBundleTest, IsATerminalWithTheShellRole)
     EXPECT_EQ(entry->categories, (std::vector<std::string>{"TerminalEmulator"}));
 }
 
+// The URL schemes it opens are the scheme handler types desktop entries
+// list, in lower case; a URL type it only describes opens nothing, nor does
+// the file scheme.
+TEST(ApplicationBundleTest, OpensItsUrlSchemes)
+{
+    file::TemporaryDirectory directory(fs::temp_directory_path().string(), "cutefish-test-");
+    ASSERT_TRUE(directory.isValid());
+    const std::string path = directory.path() + "/Browser.app";
+    ASSERT_TRUE(makeBundle(path, "Browser"));
+    ASSERT_TRUE(file::writeAtomically(path + "/Contents/Info.plist", R"(<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Browser</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array><string>public.html</string></array>
+		</dict>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>Web site URL</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>http</string><string>HTTPS</string><string>http</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array><string>mailto</string><string>not a scheme</string><string></string><string>File</string></array>
+		</dict>
+		<dict>
+			<key>LSHandlerRank</key>
+			<string>None</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>ftp</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>None</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>file</string></array>
+		</dict>
+	</array>
+</dict>
+</plist>
+)"));
+
+    const auto handler = DesktopEntry::parse("runner", "/x/runner.desktop", kHandler, "en_US");
+    ASSERT_TRUE(handler);
+    const auto entry = bundle::read(path, *handler);
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(entry->mimeTypes, (std::vector<std::string>{"text/html", "x-scheme-handler/http",
+                                                          "x-scheme-handler/https", "x-scheme-handler/mailto"}));
+    EXPECT_TRUE(bundle::opensType(*entry, "x-scheme-handler/https"));
+    EXPECT_FALSE(bundle::opensType(*entry, "x-scheme-handler/ftp"));
+}
+
 TEST(ApplicationBundleTest, ListsInstalledBundlesWhenAnEntryRunsThem)
 {
     file::TemporaryDirectory applications(fs::temp_directory_path().string(), "cutefish-test-");

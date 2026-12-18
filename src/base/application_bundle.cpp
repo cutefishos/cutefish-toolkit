@@ -4,6 +4,7 @@
 #include "base/application_bundle.h"
 
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <map>
 #include <string_view>
@@ -13,6 +14,7 @@
 #include "base/mime_database.h"
 #include "base/paths.h"
 #include "base/property_list.h"
+#include "base/strings.h"
 
 namespace cutefish::base::bundle {
 
@@ -275,6 +277,38 @@ static std::vector<std::string> documentTypes(const plist::Value& info)
     return result;
 }
 
+// The URL schemes CFBundleURLTypes says the bundle opens, as the
+// x-scheme-handler types desktop entries list for them. A URL type the
+// bundle only describes opens nothing, and files open by their type, not
+// by the file scheme.
+static std::vector<std::string> urlTypes(const plist::Value& info)
+{
+    const plist::Value* types = info.find("CFBundleURLTypes");
+    if (!types)
+        return {};
+    std::vector<std::string> result;
+    for (const plist::Value& type : types->array) {
+        if (type.string("CFBundleTypeRole") == "None" || type.string("LSHandlerRank") == "None")
+            continue;
+        const plist::Value* schemes = type.find("CFBundleURLSchemes");
+        if (!schemes)
+            continue;
+        for (const std::string& scheme : schemes->strings()) {
+            const bool valid = !scheme.empty() && std::isalpha(static_cast<unsigned char>(scheme.front()))
+                    && std::all_of(scheme.begin(), scheme.end(), [](unsigned char c) {
+                           return std::isalnum(c) || c == '+' || c == '-' || c == '.';
+                       });
+            const std::string lower = strings::toAsciiLower(scheme);
+            if (!valid || lower == "file")
+                continue;
+            const std::string mimeType = "x-scheme-handler/" + lower;
+            if (std::find(result.begin(), result.end(), mimeType) == result.end())
+                result.push_back(mimeType);
+        }
+    }
+    return result;
+}
+
 // A terminal says so with the Shell role on a document type, whatever its
 // rank: it runs what it is handed.
 static bool isTerminal(const plist::Value& info)
@@ -404,6 +438,8 @@ std::optional<DesktopEntry> read(const std::string& path, const DesktopEntry& ha
     // show the launch on.
     entry.startupNotify = !info->flag("LSUIElement") && !info->flag("LSBackgroundOnly");
     entry.mimeTypes = documentTypes(*info);
+    for (std::string& type : urlTypes(*info))
+        entry.mimeTypes.push_back(std::move(type));
     if (isTerminal(*info))
         entry.categories.push_back("TerminalEmulator");
     entry.exec = execFor(bundle, handler);
