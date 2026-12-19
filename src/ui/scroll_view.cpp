@@ -4,6 +4,7 @@
 #include "ui/scroll_view.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "ui/scroll_bar.h"
 #include "ui/scroller.h"
@@ -193,8 +194,13 @@ void ScrollView::ensureVisible(const RectF& rect)
 void ScrollView::applyPosition(PointF position)
 {
     m_position = position;
-    if (m_content)
-        m_content->setGeometry({-position.x, -position.y, m_contentSize.width, m_contentSize.height});
+    if (m_content) {
+        // Keep fractional input for the scroller, but move glyphs and images by whole device pixels.
+        const double scale = window() ? window()->scale() : 1.0;
+        const double x = std::round(position.x * scale) / scale;
+        const double y = std::round(position.y * scale) / scale;
+        m_content->setGeometry({-x, -y, m_contentSize.width, m_contentSize.height});
+    }
     updateBars();
     positionChanged();
     if (onScrolled)

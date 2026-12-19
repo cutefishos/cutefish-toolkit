@@ -110,6 +110,22 @@ struct Scene
 
 } // namespace
 
+TEST_F(ScrollTest, FractionalInputMovesContentOnDevicePixels)
+{
+    Scene scene;
+    for (const double scale : {1.0, 1.25, 1.75, 2.0}) {
+        scene.window.setScale(scale);
+        for (int i = 1; i <= 16; ++i) {
+            const PointF position{0.125 * i, 500 + 0.125 * i};
+            scene.left->setScrollPosition(position);
+            EXPECT_EQ(scene.left->scrollPosition(), position);
+            const auto bounds = scene.left->contentView()->geometry();
+            EXPECT_DOUBLE_EQ(bounds.x * scale, -std::round(position.x * scale));
+            EXPECT_DOUBLE_EQ(bounds.y * scale, -std::round(position.y * scale));
+        }
+    }
+}
+
 TEST_F(ScrollTest, TouchpadScrollsAndCoasts)
 {
     Scene scene;
