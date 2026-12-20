@@ -22,14 +22,17 @@
 #include <wayland-server.h>
 
 #include "fractional-scale-v1-server-protocol.h"
+#include "text-input-unstable-v3-server-protocol.h"
 #include "viewporter-server-protocol.h"
 #include "xdg-shell-server-protocol.h"
 
 #include "base/event_loop.h"
+#include "base/strings.h"
 #include "ui/drag.h"
 #include "wayland/connection.h"
 #include "wayland/data_device.h"
 #include "wayland/shell_surface.h"
+#include "wayland/text_input.h"
 
 using namespace cutefish;
 using namespace cutefish::ui;
@@ -57,6 +60,7 @@ public:
         global(&wp_fractional_scale_manager_v1_interface, 1);
         global(&wl_seat_interface, 7);
         global(&wl_data_device_manager_interface, 3);
+        global(&zwp_text_input_manager_v3_interface, 1);
         m_client = wl_client_create(m_display, fds[0]);
         m_thread = std::thread([this] {
             wl_event_loop* loop = wl_display_get_event_loop(m_display);
@@ -110,6 +114,12 @@ public:
         return m_offerRequests;
     }
 
+    TextInputState surrounding() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_surrounding;
+    }
+
     int clientFd = -1;
     std::atomic<int> transferFd = -1;
 
@@ -141,6 +151,12 @@ private:
 
     void createObjects(wl_resource* resource, const wl_message* message, wl_argument* arguments)
     {
+        if (std::string_view(message->name) == "set_surrounding_text") {
+            std::lock_guard lock(m_mutex);
+            m_surrounding.surroundingText = arguments[0].s;
+            m_surrounding.cursor = arguments[1].i;
+            m_surrounding.anchor = arguments[2].i;
+        }
         if (wl_resource_instance_of(resource, &wl_data_offer_interface, nullptr)) {
             std::lock_guard lock(m_mutex);
             if (std::string_view(message->name) == "set_actions")
@@ -182,6 +198,7 @@ private:
     std::thread m_thread;
     std::atomic<bool> m_stop = false;
     mutable std::mutex m_mutex;
+    TextInputState m_surrounding;
     std::vector<std::function<void(FakeCompositor&)>> m_tasks;
     std::vector<std::pair<uint32_t, uint32_t>> m_offerRequests;
     std::vector<std::unique_ptr<Global>> m_globals;
@@ -376,6 +393,63 @@ TEST(DataDeviceTest, ASingleActionIsBothTheMaskAndThePreference)
     });
     settle(compositor, connection->display());
     EXPECT_EQ(compositor.offerRequests(), (Requests{{CopyAction, CopyAction}, {CopyAction, NoAction}}));
+}
+
+TEST(TextInputTest, LongPastesKeepTheSelectionAndWholeCharactersWithinTheWireLimit)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    auto connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+    ASSERT_TRUE(connection->textInput());
+    DragTarget target;
+    wayland::ShellSurface shell(*connection, &target);
+    connection->flush();
+    settle(compositor, connection->display());
+    compositor.post([](FakeCompositor& self) {
+        zwp_text_input_v3_send_enter(self.last(zwp_text_input_v3_interface), self.last(wl_surface_interface));
+    });
+    settle(compositor, connection->display());
+
+    TextInputState state;
+    for (int i = 0; i < 1350; ++i)
+        state.surroundingText += "魚";
+    state.cursor = 2010;
+    state.anchor = 2013;
+    connection->textInput()->update(&shell, &state);
+    settle(compositor, connection->display());
+    auto sent = compositor.surrounding();
+    EXPECT_LE(sent.surroundingText.size(), 4000u);
+    EXPECT_TRUE(base::strings::isValidUtf8(sent.surroundingText));
+    ASSERT_LE(sent.anchor, sent.surroundingText.size());
+    ASSERT_LT(sent.cursor, sent.anchor);
+    EXPECT_EQ(sent.surroundingText.substr(sent.cursor, sent.anchor - sent.cursor), "魚");
+
+    state.cursor = 4020;
+    state.anchor = 21;
+    connection->textInput()->update(&shell, &state);
+    settle(compositor, connection->display());
+    sent = compositor.surrounding();
+    EXPECT_EQ(sent.surroundingText.size(), 3999u);
+    EXPECT_EQ(sent.cursor, 3999u);
+    EXPECT_EQ(sent.anchor, 0u);
+
+    state.cursor = state.anchor = state.surroundingText.size();
+    connection->textInput()->update(&shell, &state);
+    settle(compositor, connection->display());
+    sent = compositor.surrounding();
+    EXPECT_FALSE(sent.surroundingText.empty());
+    EXPECT_LE(sent.surroundingText.size(), 4000u);
+    EXPECT_EQ(sent.cursor, sent.surroundingText.size());
+    EXPECT_EQ(sent.anchor, sent.cursor);
+
+    state.anchor = 0;
+    connection->textInput()->update(&shell, &state);
+    settle(compositor, connection->display());
+    sent = compositor.surrounding();
+    EXPECT_TRUE(sent.surroundingText.empty());
+    EXPECT_EQ(sent.cursor, 0u);
+    EXPECT_EQ(sent.anchor, 0u);
 }
 
 TEST(DataDeviceTest, ClipboardSourceGetsABlockingWriter)

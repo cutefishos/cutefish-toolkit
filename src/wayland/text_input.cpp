@@ -3,6 +3,7 @@
 
 #include "wayland/text_input.h"
 
+#include <algorithm>
 #include <cmath>
 #include <wayland-client.h>
 
@@ -107,12 +108,42 @@ TextInput::~TextInput()
     zwp_text_input_v3_destroy(m_input);
 }
 
+static void limitSurroundingText(TextInputState& state)
+{
+    // text-input-v3 allows 4000 UTF-8 bytes including the entire selection.
+    constexpr size_t limit = 4000;
+    auto& text = state.surroundingText;
+    const auto [first, last] = std::minmax(state.cursor, state.anchor);
+    if (last > text.size() || last - first > limit) {
+        text.clear();
+        state.cursor = state.anchor = 0;
+        return;
+    }
+    if (text.size() <= limit)
+        return;
+
+    const size_t padding = (limit - (last - first)) / 2;
+    size_t start = first > padding ? first - padding : 0;
+    start = std::min(start, text.size() - limit);
+    size_t end = start + limit;
+    while (start < first && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
+        ++start;
+    while (end > last && end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)
+        --end;
+    text = text.substr(start, end - start);
+    state.cursor -= start;
+    state.anchor -= start;
+}
+
 void TextInput::update(ShellSurface* shell, const TextInputState* state)
 {
-    if (state)
-        m_wanted[shell] = *state;
-    else
+    if (state) {
+        auto& wanted = m_wanted[shell];
+        wanted = *state;
+        limitSurroundingText(wanted);
+    } else {
         m_wanted.erase(shell);
+    }
     if (shell == m_entered)
         apply();
 }
