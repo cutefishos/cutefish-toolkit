@@ -72,7 +72,13 @@ static constexpr size_t kMaximumTransfer = size_t(512) << 20;
 
 void readFromPipe(base::EventLoop& loop, int fd, std::function<void(std::optional<std::string>)> done)
 {
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) {
+        close(fd);
+        loop.post([done = std::move(done)] { done(std::nullopt); });
+        return;
+    }
+
     struct Read
     {
         int fd;
@@ -207,7 +213,7 @@ void Selection::request(const std::string& mimeType, std::function<void(std::opt
     const std::vector<std::string>* types = offerTypes(m_selection);
     int fds[2];
     if (!types || std::find(types->begin(), types->end(), mimeType) == types->end()
-        || pipe2(fds, O_CLOEXEC | O_NONBLOCK) < 0) {
+        || pipe2(fds, O_CLOEXEC) < 0) {
         m_loop.post([done = std::move(done)] { done(std::nullopt); });
         return;
     }

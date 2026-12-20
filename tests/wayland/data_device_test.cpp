@@ -28,6 +28,7 @@
 #include "base/event_loop.h"
 #include "ui/drag.h"
 #include "wayland/connection.h"
+#include "wayland/data_device.h"
 #include "wayland/shell_surface.h"
 
 using namespace cutefish;
@@ -375,6 +376,39 @@ TEST(DataDeviceTest, ASingleActionIsBothTheMaskAndThePreference)
     });
     settle(compositor, connection->display());
     EXPECT_EQ(compositor.offerRequests(), (Requests{{CopyAction, CopyAction}, {CopyAction, NoAction}}));
+}
+
+TEST(DataDeviceTest, ClipboardSourceGetsABlockingWriter)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    auto connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+    ASSERT_TRUE(connection->dataDevice());
+    connection->flush();
+    settle(compositor, connection->display());
+
+    compositor.post([](FakeCompositor& self) {
+        wl_resource* device = self.last(wl_data_device_interface);
+        wl_resource* offer = self.create(wl_data_offer_interface, wl_resource_get_version(device), 0);
+        wl_data_device_send_data_offer(device, offer);
+        wl_data_offer_send_offer(offer, "text/plain");
+        wl_data_device_send_selection(device, offer);
+    });
+    settle(compositor, connection->display());
+    std::string received;
+    connection->dataDevice()->requestSelection([&](std::string text) { received = std::move(text); });
+    settle(compositor, connection->display());
+    const int fd = compositor.transferFd.exchange(-1);
+    ASSERT_GE(fd, 0);
+    EXPECT_EQ(fcntl(fd, F_GETFL) & O_NONBLOCK, 0);
+    EXPECT_EQ(write(fd, "first", 5), 5);
+    loop.dispatch();
+    EXPECT_TRUE(received.empty());
+    EXPECT_EQ(write(fd, "second", 6), 6);
+    close(fd);
+    loop.dispatch();
+    EXPECT_EQ(received, "firstsecond");
 }
 
 TEST(DataDeviceTest, DropFinishesAfterTheSourceClosesTheTransfer)
