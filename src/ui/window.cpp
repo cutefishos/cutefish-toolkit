@@ -33,8 +33,11 @@
 #include "ui/painter.h"
 #include "ui/platform_window.h"
 #include "ui/scroll_bar.h"
+#include "ui/scroll_view.h"
+#include "ui/scroller.h"
 #include "ui/sidebar_divider.h"
 #include "ui/slider.h"
+#include "ui/text_area.h"
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
 #include "ui/theme.h"
@@ -82,6 +85,35 @@ static bool blocksTouchScroll(const View* view)
     return dynamic_cast<const ScrollBar*>(view) || dynamic_cast<const Slider*>(view)
             || dynamic_cast<const SidebarDivider*>(view)
             || dynamic_cast<const WindowHeader*>(view);
+}
+
+// Only genuine scrollable viewports may claim a single-finger touch drag.
+// Non-scroll controls that also react to mouse-wheel ScrollEvents (e.g., custom
+// brightness/volume pill sliders like LevelSlider/TileSlider) must keep their
+// pointer drags uninterrupted, and non-overflowing ScrollViews (e.g., an empty
+// desktop FolderView) must leave drags free for rubber-band selection.
+static bool isTouchScrollContainer(const View* view, double dx, double dy)
+{
+    if (!view)
+        return false;
+    if (const auto* sv = dynamic_cast<const ScrollView*>(view)) {
+        const SizeF content = sv->contentSize();
+        const SizeF viewport = sv->geometry().size();
+        const bool canV = content.height > viewport.height + 0.5;
+        const bool canH = content.width > viewport.width + 0.5;
+        if (!canV && !canH)
+            return false;
+        if (!canH && std::abs(dx) > std::abs(dy) * 1.5)
+            return false;
+        if (!canV && std::abs(dy) > std::abs(dx) * 1.5)
+            return false;
+        return true;
+    }
+    if (dynamic_cast<const TextArea*>(view))
+        return true;
+    if (dynamic_cast<const Scroller::Target*>(view))
+        return true;
+    return false;
 }
 
 static constexpr uint64_t kDoubleClickNs = 400000000;
@@ -1162,16 +1194,36 @@ void Window::handleTouchMotion(int32_t id, double x, double y)
                 || std::abs(y - touch.start.y) > kTouchScrollDistance)) {
             const std::shared_ptr<Window*> self = m_self;
             const PointF start = touch.start;
+            const double dx = x - start.x;
+            const double dy = y - start.y;
             m_pointer = start;
+            hideToolTip();
             ScrollEvent event;
             event.deltaX = start.x - x;
             event.deltaY = start.y - y;
             event.precise = true;
             event.modifiers = m_modifiers;
-            handlePointerScroll(event);
+
+            View* target = nullptr;
+            if (m_contentView) {
+                for (View* view = viewAt(start, false); view; view = view->parent()) {
+                    if (view->isEnabled() && isTouchScrollContainer(view, dx, dy)) {
+                        interruptFrameClients(int(FrameClient::Interruption::ScrollBegan));
+                        if (!*self)
+                            return;
+                        if (view->scroll(event)) {
+                            target = view;
+                            break;
+                        }
+                        if (!*self)
+                            return;
+                    }
+                }
+            }
             if (!*self)
                 return;
-            if (m_scrollTarget) {
+            if (target) {
+                m_scrollTarget = target;
                 if (auto found = touchScrolls().find(this); found != touchScrolls().end()) {
                     found->second.scrolling = true;
                     found->second.last = {x, y};
@@ -1189,14 +1241,6 @@ void Window::handleTouchMotion(int32_t id, double x, double y)
                 }
                 return;
             }
-            // Reset any scroller that saw the probe without consuming it.
-            ScrollEvent stop;
-            stop.precise = true;
-            stop.stop = true;
-            stop.modifiers = m_modifiers;
-            handlePointerScroll(stop);
-            if (!*self)
-                return;
             if (auto found = touchScrolls().find(this); found != touchScrolls().end())
                 found->second.allowed = false;
         }

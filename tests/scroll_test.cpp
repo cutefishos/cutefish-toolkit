@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <set>
@@ -751,4 +752,95 @@ TEST_F(ScrollTest, TouchCancelSettlesOverscroll)
     for (int time = 1048; time <= 2000; time += 16)
         frame(scene.window, time);
     EXPECT_EQ(scene.left->scrollPosition().y, 0);
+}
+
+TEST_F(ScrollTest, TouchDragOnCustomWheelSliderDragsForwardNotScrollInverted)
+{
+    // Mirrors shell LevelSlider/TileSlider: a custom View that supports both
+    // pointer drag and mouse-wheel ScrollEvents, inside a vertical ScrollView.
+    class CustomWheelSlider : public View
+    {
+    public:
+        double value = 50.0;
+        int scrollHits = 0;
+        bool acceptsPointer() const override { return true; }
+        void pointerPress(const PointerEvent& e) override { drag(e); }
+        void pointerMove(const PointerEvent& e) override { drag(e); }
+        bool scroll(const ScrollEvent& e) override
+        {
+            ++scrollHits;
+            value += e.deltaX; // wheel/scroll would invert a rightward drag
+            return true;
+        }
+    private:
+        void drag(const PointerEvent& e)
+        {
+            if (geometry().width > 0)
+                value = std::clamp(e.position.x / geometry().width * 100.0, 0.0, 100.0);
+        }
+    };
+
+    Window window;
+    auto scroll = std::make_unique<ScrollView>();
+    auto* column = scroll->setContent<Column>();
+    auto* slider = column->addChild<CustomWheelSlider>();
+    slider->setLayoutHints({.preferredWidth = 200, .preferredHeight = 36});
+    column->addChild<Box>(SizeF{200, 1000});
+    ScrollView* view = scroll.get();
+    window.resize({200, 200});
+    window.setContentView(std::move(scroll));
+    window.show();
+    window.grab(1);
+
+    now = 1000;
+    TestInput::touchDown(window, 1, {100, 18});
+    now = 1016;
+    TestInput::touchMotion(window, 1, {160, 18});
+    frame(window, 1016);
+    now = 1032;
+    TestInput::touchUp(window, 1);
+
+    EXPECT_EQ(slider->scrollHits, 0);
+    EXPECT_GT(slider->value, 75.0);
+    EXPECT_EQ(view->scrollPosition().y, 0);
+}
+
+TEST_F(ScrollTest, TouchDragInNonOverflowingScrollViewPreservesPointerDrag)
+{
+    // Mirrors Desktop FolderView: content fits in viewport, so touch drag must
+    // stay a pointer drag (e.g. rubber-band selection) rather than scrolling.
+    class DragCanvas : public View
+    {
+    public:
+        int moves = 0;
+        double lastX = 0;
+        bool acceptsPointer() const override { return true; }
+        void pointerMove(const PointerEvent& e) override
+        {
+            ++moves;
+            lastX = e.position.x;
+        }
+        SizeF sizeHint() const override { return {200, 150}; }
+    };
+
+    Window window;
+    auto scroll = std::make_unique<ScrollView>();
+    auto* canvas = scroll->setContent<DragCanvas>();
+    ScrollView* view = scroll.get();
+    window.resize({200, 200});
+    window.setContentView(std::move(scroll));
+    window.show();
+    window.grab(1);
+
+    now = 1000;
+    TestInput::touchDown(window, 1, {40, 40});
+    now = 1016;
+    TestInput::touchMotion(window, 1, {120, 100});
+    frame(window, 1016);
+    now = 1032;
+    TestInput::touchUp(window, 1);
+
+    EXPECT_GT(canvas->moves, 0);
+    EXPECT_DOUBLE_EQ(canvas->lastX, 120.0);
+    EXPECT_EQ(view->scrollPosition().y, 0);
 }
