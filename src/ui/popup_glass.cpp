@@ -14,15 +14,17 @@ GlassMaterial popupGlass(bool darkMode)
     glass.displacement = 20;
     glass.chroma = 0.03;
     glass.saturation = 1.2;
-    // A white frost; the blur, not the tint, is what keeps text readable.
+    // The menu bar's colour, which the compositor frosts its panels with
+    // (menubarColor() in its shell/shell_data.cpp); keep the two in step.
+    // The blur, not the tint, is what keeps text readable.
     if (darkMode) {
-        glass.tintRed = 0.17;
-        glass.tintGreen = 0.17;
-        glass.tintBlue = 0.19;
+        glass.tintRed = 0x20 / 255.0;
+        glass.tintGreen = 0x20 / 255.0;
+        glass.tintBlue = 0x20 / 255.0;
     } else {
-        glass.tintRed = 1;
-        glass.tintGreen = 1;
-        glass.tintBlue = 1;
+        glass.tintRed = 0xDA / 255.0;
+        glass.tintGreen = 0xDA / 255.0;
+        glass.tintBlue = 0xDA / 255.0;
     }
     glass.tintAlpha = 0.6;
     return glass;

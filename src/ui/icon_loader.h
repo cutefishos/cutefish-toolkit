@@ -121,17 +121,26 @@ private:
 
     // A file the lookup settles on, the theme's plate when the file is an
     // application's own icon from outside the theme, and the drawing with
-    // slots for a date when the theme has one for the file.
+    // slots for a date when the theme has one for the file. A name nothing
+    // anywhere draws comes back as a placeholder, which renders the
+    // development icon.
     struct Resolved
     {
         std::string path;
         std::string plate;
         std::string dated;
+        bool placeholder = false;
     };
 
     IconTheme& theme(const std::string& name);
-    std::string lookup(const std::string& name, const std::string& requested, int size, int scale, bool* foreign);
+    // The theme `root` names when given, the current one otherwise.
+    std::string lookup(const std::string& name, const std::string& requested, int size, int scale,
+                       bool* foreign, const std::string& root = {});
     Resolved resolve(const std::string& name, int size, double scale);
+    // The first file for the name among the themes installed besides the
+    // current one, the desktop's own theme first, then the ones that ship
+    // applications' icons; sets `foreign` when one is found.
+    std::string lookupOtherThemes(const std::string& name, int size, int scale, bool& foreign);
     // Touches nothing of the loader: any thread.
     static sk_sp<SkImage> rasterise(const std::string& path, int size, const Color* tint,
                                     const std::string& plate = {});
