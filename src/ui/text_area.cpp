@@ -22,6 +22,7 @@
 #include "ui/menu.h"
 #include "ui/painter.h"
 #include "ui/scroll_view.h"
+#include "ui/surrounding_text.h"
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
 #include "ui/theme.h"
@@ -39,8 +40,6 @@ static constexpr auto kAutoScrollInterval = std::chrono::milliseconds(30);
 static constexpr double kUnboundedWidth = 1e6;
 // The background: a field width when the area has no text.
 static constexpr double kFrameWidth = 120;
-// The surrounding text an input method gets around the cursor.
-static constexpr size_t kSurroundingLimit = 4000;
 
 struct TextArea::Private
 {
@@ -971,17 +970,7 @@ bool TextArea::acceptsTextInput() const
 TextInputState TextArea::textInputState() const
 {
     TextInputState state;
-    const std::string& text = d->edit.text();
-    // A window of the text around the cursor, cut on character boundaries.
-    size_t start = d->edit.selectionStart() > kSurroundingLimit / 2 ? d->edit.selectionStart() - kSurroundingLimit / 2 : 0;
-    while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
-        --start;
-    size_t end = std::min(text.size(), start + kSurroundingLimit);
-    while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)
-        --end;
-    state.surroundingText = text.substr(start, end - start);
-    state.cursor = d->edit.cursor() - start;
-    state.anchor = d->edit.anchor() - start;
+    setSurroundingText(state, d->edit.text(), d->edit.cursor(), d->edit.anchor());
 
     const double width = std::max(0.0, geometry().width - d->padding.horizontal());
     d->layout(width, currentScale(this), isEnabled());

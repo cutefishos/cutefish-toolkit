@@ -33,6 +33,7 @@
 #include "ui/painter.h"
 #include "ui/progress_bar.h"
 #include "ui/styled_label.h"
+#include "ui/text_area.h"
 #include "ui/text_field.h"
 #include "ui/view.h"
 
@@ -504,6 +505,45 @@ TEST(EmbeddedHostTest, ActivationAndBlurReachTheHost)
     ASSERT_EQ(host.blurred.size(), 1u);
     EXPECT_EQ(window.blurRect(), (RectF{0, 0, 200, 100}));
     EXPECT_EQ(window.blurRadius(), 12);
+}
+
+TEST(EmbeddedHostTest, SurroundingTextKeepsBothEndsOfLongSelections)
+{
+    Host host;
+    EmbeddedWindow window;
+    auto content = std::make_unique<Free>();
+    TextField* field = content->addChild<TextField>();
+    field->setGeometry({10, 10, 200, 35});
+    TextArea* area = content->addChild<TextArea>();
+    area->setGeometry({10, 55, 200, 80});
+    window.setContentView(std::move(content));
+    window.setSize({220, 145});
+    window.render();
+    window.setKeyboardFocus(true);
+
+    std::string text;
+    for (int i = 0; i < 2000; ++i)
+        text += "魚";
+    const auto check = [&](auto* editor) {
+        editor->setText(text);
+        editor->setFocus();
+        for (bool forward : {true, false}) {
+            editor->select(forward ? 2499 : 5001, forward ? 5001 : 2499);
+            ASSERT_FALSE(host.textInput.empty());
+            ASSERT_TRUE(host.textInput.back());
+            const auto& state = *host.textInput.back();
+            EXPECT_EQ(state.surroundingText, text.substr(1752, 3996));
+            EXPECT_EQ(state.anchor, forward ? 747u : 3249u);
+            EXPECT_EQ(state.cursor, forward ? 3249u : 747u);
+        }
+        editor->selectAll();
+        ASSERT_TRUE(host.textInput.back());
+        EXPECT_TRUE(host.textInput.back()->surroundingText.empty());
+        EXPECT_EQ(host.textInput.back()->cursor, 0u);
+        EXPECT_EQ(host.textInput.back()->anchor, 0u);
+    };
+    check(field);
+    check(area);
 }
 
 TEST(EmbeddedHostTest, TextInputDrivesTheInputMethod)

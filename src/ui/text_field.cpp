@@ -22,6 +22,7 @@
 #include "ui/keys.h"
 #include "ui/menu.h"
 #include "ui/painter.h"
+#include "ui/surrounding_text.h"
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
 #include "ui/theme.h"
@@ -45,8 +46,6 @@ static constexpr double kUnboundedWidth = 1e6;
 // U+2022 BULLET, one per grapheme at the field's font size, as
 // gfx::RenderText::kPasswordReplacementChar.
 static constexpr const char* kPasswordDot = "\u2022";
-// The surrounding text an input method gets around the cursor.
-static constexpr size_t kSurroundingLimit = 4000;
 
 // UTF-16 code units before the byte offset, as the paragraph counts.
 static size_t utf16Index(const std::string& text, size_t offset)
@@ -979,19 +978,7 @@ bool TextField::acceptsTextInput() const
 TextInputState TextField::textInputState() const
 {
     TextInputState state;
-    const std::string& text = d->edit.text();
-    // A window of the text around the cursor, cut on character boundaries.
-    size_t start = d->edit.selectionStart() > kSurroundingLimit / 2
-            ? d->edit.selectionStart() - kSurroundingLimit / 2
-            : 0;
-    while (start > 0 && (static_cast<unsigned char>(text[start]) & 0xc0) == 0x80)
-        --start;
-    size_t end = std::min(text.size(), start + kSurroundingLimit);
-    while (end < text.size() && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80)
-        --end;
-    state.surroundingText = text.substr(start, end - start);
-    state.cursor = d->edit.cursor() - start;
-    state.anchor = d->edit.anchor() - start;
+    setSurroundingText(state, d->edit.text(), d->edit.cursor(), d->edit.anchor());
 
     const TextLayoutMode mode = textLayoutMode();
     const double scale = mode.scale;
