@@ -3,12 +3,14 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <fcntl.h>
 #include <filesystem>
 #include <functional>
+#include <optional>
+#include <poll.h>
 #include <string>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -504,31 +506,44 @@ TEST_F(ImageViewTest, DrawsAsAMaskedLayer)
 
 TEST_F(ImageViewTest, ShowsPicturesThatFinishTogetherTogether)
 {
-    // Results arriving within a refresh of one another reach the views in one
-    // turn of the loop, so they show in the same frame.
+    constexpr size_t count = 6;
+    std::array<std::optional<cutefish::base::EventLoop>, count> completions;
+    std::array<ImageView*, count> views;
+    size_t ready = 0;
     Window window;
     window.resize({240, 40});
     auto content = std::make_unique<View>();
-    std::vector<ImageView*> views;
-    std::vector<std::chrono::steady_clock::time_point> readyAt(6);
-    for (int i = 0; i < 6; ++i) {
-        const std::string path = writePng("together" + std::to_string(i) + ".png", 400, 200);
-        auto* view = content->addChild<ImageView>();
-        view->setGeometry({double(i) * 40, 0, 40, 20});
-        view->onStatusChanged = [&readyAt, i](ImageView::Status status) {
+    for (size_t i = 0; i < views.size(); ++i) {
+        views[i] = content->addChild<ImageView>();
+        views[i]->setGeometry({double(i) * 40, 0, 40, 20});
+        views[i]->onStatusChanged = [&ready](ImageView::Status status) {
             if (status == ImageView::Status::Ready)
-                readyAt[size_t(i)] = std::chrono::steady_clock::now();
+                ++ready;
         };
-        view->setSource(path);
-        views.push_back(view);
     }
     window.setContentView(std::move(content));
     window.show();
-    window.grab();
-    ASSERT_TRUE(waitForLoads(views));
-    const auto [first, last] = std::minmax_element(readyAt.begin(), readyAt.end());
-    const double spread = std::chrono::duration<double, std::milli>(*last - *first).count();
-    EXPECT_LT(spread, 1.0);
+
+    // Each decode posts to the loop current at layout. Queue all six results
+    // before the first arrival starts the delivery timer.
+    for (size_t i = 0; i < views.size(); ++i) {
+        completions[i].emplace();
+        views[i]->setSource(writePng("together" + std::to_string(i) + ".png", 400, 200));
+        window.grab();
+    }
+    for (size_t i = 0; i < completions.size(); ++i) {
+        pollfd result{completions[i]->fd(), POLLIN, 0};
+        ASSERT_EQ(poll(&result, 1, 5000), 1) << i;
+        ASSERT_TRUE(result.revents & POLLIN) << i;
+    }
+
+    for (auto& loop : completions) {
+        EXPECT_EQ(ready, 0u);
+        loop->dispatch();
+    }
+    EXPECT_EQ(ready, views.size());
+    for (ImageView* view : views)
+        EXPECT_EQ(view->status(), ImageView::Status::Ready);
 }
 
 TEST_F(ImageViewTest, DrawsSvgAsTheIconLoaderDoes)
