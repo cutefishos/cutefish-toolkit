@@ -36,6 +36,11 @@ public:
     static void hold(Window& window);
     // A touchpad swipe, pinch or hold event, where the pointer is.
     static void gesture(Window& window, const GestureEvent& event);
+    // Single-finger touch events, as wl_touch delivers them.
+    static void touchDown(Window& window, int32_t id, PointF position);
+    static void touchMotion(Window& window, int32_t id, PointF position);
+    static void touchUp(Window& window, int32_t id);
+    static void touchCancel(Window& window);
     // A configure from the compositor; a zero size leaves the choice to the window.
     static void configure(Window& window, int width, int height, const WindowStates& states);
     static void configureBounds(Window& window, int width, int height);

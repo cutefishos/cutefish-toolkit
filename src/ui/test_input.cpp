@@ -64,6 +64,26 @@ void TestInput::hold(Window& window)
     window.handleHold();
 }
 
+void TestInput::touchDown(Window& window, int32_t id, PointF position)
+{
+    window.handleTouchDown(id, position.x, position.y);
+}
+
+void TestInput::touchMotion(Window& window, int32_t id, PointF position)
+{
+    window.handleTouchMotion(id, position.x, position.y);
+}
+
+void TestInput::touchUp(Window& window, int32_t id)
+{
+    window.handleTouchUp(id);
+}
+
+void TestInput::touchCancel(Window& window)
+{
+    window.handleTouchCancel();
+}
+
 void TestInput::configure(Window& window, int width, int height, const WindowStates& states)
 {
     window.handleConfigure(width, height, states);

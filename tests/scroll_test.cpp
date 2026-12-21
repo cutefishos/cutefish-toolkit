@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "test_views.h"
+#include "ui/button.h"
 #include "ui/header_backdrop.h"
 #include "ui/label.h"
 #include "ui/layout.h"
@@ -18,6 +19,7 @@
 #include "ui/scroll_bar.h"
 #include "ui/scroll_view.h"
 #include "ui/scroller.h"
+#include "ui/slider.h"
 #include "ui/test_input.h"
 #include "ui/window.h"
 
@@ -642,4 +644,111 @@ TEST(ScrollViewTest, HeaderBackdropFadesInOverScrolledContent)
     const auto [darkest, lightest] = row(10);
     EXPECT_GT(darkest, 60);
     EXPECT_LT(lightest - darkest, 8);
+}
+
+TEST_F(ScrollTest, TouchDragScrollsAndCoasts)
+{
+    Scene scene;
+    now = 1000;
+    TestInput::touchDown(scene.window, 1, {50, 200});
+    now = 1016;
+    TestInput::touchMotion(scene.window, 1, {50, 180});
+    frame(scene.window, 1016);
+    EXPECT_EQ(scene.left->scrollPosition().y, 520);
+
+    now = 1032;
+    TestInput::touchMotion(scene.window, 1, {50, 150});
+    frame(scene.window, 1032);
+    EXPECT_EQ(scene.left->scrollPosition().y, 550);
+
+    now = 1048;
+    TestInput::touchUp(scene.window, 1);
+    frame(scene.window, 1048);
+    const double released = scene.left->scrollPosition().y;
+    frame(scene.window, 1200);
+    EXPECT_GT(scene.left->scrollPosition().y, released);
+}
+
+TEST_F(ScrollTest, TouchDragCancelsPressedButton)
+{
+    Window window;
+    auto scroll = std::make_unique<ScrollView>();
+    auto* column = scroll->setContent<Column>();
+    auto* button = column->addChild<Button>("Tap");
+    button->setLayoutHints({.preferredWidth = 120, .preferredHeight = 40});
+    column->addChild<Box>(SizeF{200, 1000});
+    ScrollView* view = scroll.get();
+    window.resize({200, 200});
+    window.setContentView(std::move(scroll));
+    window.show();
+    window.grab(1);
+
+    int clicks = 0;
+    button->onClicked = [&clicks] { ++clicks; };
+
+    // A short tap still clicks the button.
+    now = 1000;
+    TestInput::touchDown(window, 1, {50, 20});
+    now = 1016;
+    TestInput::touchMotion(window, 1, {50, 17});
+    now = 1032;
+    TestInput::touchUp(window, 1);
+    EXPECT_EQ(clicks, 1);
+    EXPECT_EQ(view->scrollPosition().y, 0);
+
+    // Dragging past the threshold scrolls and cancels the button press.
+    now = 2000;
+    TestInput::touchDown(window, 2, {50, 20});
+    now = 2016;
+    TestInput::touchMotion(window, 2, {50, 0});
+    frame(window, 2016);
+    now = 2032;
+    TestInput::touchUp(window, 2);
+    EXPECT_EQ(clicks, 1);
+    EXPECT_GT(view->scrollPosition().y, 0);
+}
+
+TEST_F(ScrollTest, TouchDragOnSliderDoesNotScroll)
+{
+    Window window;
+    auto scroll = std::make_unique<ScrollView>();
+    auto* column = scroll->setContent<Column>();
+    auto* slider = column->addChild<Slider>();
+    slider->setRange(0, 100);
+    slider->setValue(50);
+    slider->setLayoutHints({.preferredWidth = 180, .preferredHeight = 32});
+    column->addChild<Box>(SizeF{200, 1000});
+    ScrollView* view = scroll.get();
+    window.resize({200, 200});
+    window.setContentView(std::move(scroll));
+    window.show();
+    window.grab(1);
+
+    now = 1000;
+    TestInput::touchDown(window, 1, {90, 16});
+    now = 1016;
+    TestInput::touchMotion(window, 1, {150, 30});
+    frame(window, 1016);
+    now = 1032;
+    TestInput::touchUp(window, 1);
+    EXPECT_GT(slider->value(), 50);
+    EXPECT_EQ(view->scrollPosition().y, 0);
+}
+
+TEST_F(ScrollTest, TouchCancelSettlesOverscroll)
+{
+    Scene scene;
+    scene.left->setScrollPosition({0, 0});
+    now = 1000;
+    TestInput::touchDown(scene.window, 1, {50, 50});
+    now = 1016;
+    TestInput::touchMotion(scene.window, 1, {50, 120});
+    frame(scene.window, 1016);
+    EXPECT_LT(scene.left->scrollPosition().y, 0);
+
+    now = 1032;
+    TestInput::touchCancel(scene.window);
+    for (int time = 1048; time <= 2000; time += 16)
+        frame(scene.window, time);
+    EXPECT_EQ(scene.left->scrollPosition().y, 0);
 }
