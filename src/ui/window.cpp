@@ -32,6 +32,9 @@
 #include "ui/layer.h"
 #include "ui/painter.h"
 #include "ui/platform_window.h"
+#include "ui/scroll_bar.h"
+#include "ui/sidebar_divider.h"
+#include "ui/slider.h"
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
 #include "ui/theme.h"
@@ -55,6 +58,30 @@ static std::unordered_map<const Window*, CursorImage>& cursorImages()
 {
     static std::unordered_map<const Window*, CursorImage> images;
     return images;
+}
+
+// Per-window touch scrolling state, kept outside the class to keep its layout.
+struct TouchScroll
+{
+    PointF start;
+    PointF last;
+    bool scrolling = false;
+    bool allowed = false;
+};
+
+static std::unordered_map<const Window*, TouchScroll>& touchScrolls()
+{
+    static std::unordered_map<const Window*, TouchScroll> scrolls;
+    return scrolls;
+}
+
+static bool blocksTouchScroll(const View* view)
+{
+    if (!view)
+        return false;
+    return dynamic_cast<const ScrollBar*>(view) || dynamic_cast<const Slider*>(view)
+            || dynamic_cast<const SidebarDivider*>(view)
+            || dynamic_cast<const WindowHeader*>(view);
 }
 
 static constexpr uint64_t kDoubleClickNs = 400000000;
@@ -116,6 +143,9 @@ static constexpr double kDoubleClickDistance = 4;
 // How far a press on a view in the window header travels before it moves the
 // window instead.
 static constexpr double kWindowDragDistance = 8;
+// How far a touch travels before it scrolls a containing view instead of
+// dragging what it pressed.
+static constexpr double kTouchScrollDistance = 8;
 
 static uint64_t monotonicNs()
 {
@@ -266,6 +296,7 @@ Window::~Window()
         Application::instance()->loop().stopTimer(m_configureTimer);
     std::erase(Application::instance()->m_windows, this);
     cursorImages().erase(this);
+    touchScrolls().erase(this);
     for (Window* window : Application::instance()->m_windows) {
         if (window->m_transientParent == this) {
             window->m_transientParent = nullptr;
@@ -1085,7 +1116,9 @@ void Window::handleGesture(const GestureEvent& event)
 }
 
 // The first touch point drives the pointer as synthesized mouse events; the
-// others are not taken.
+// others are not taken. Dragging past kTouchScrollDistance inside a
+// scrollable view hands the gesture to it as precise scrolling and cancels
+// any pressed control so scrolling does not click.
 void Window::handleTouchDown(int32_t id, double x, double y)
 {
     if (m_touchId >= 0)
@@ -1094,12 +1127,80 @@ void Window::handleTouchDown(int32_t id, double x, double y)
     m_pointerDevice = PointerDevice::TouchScreen;
     handlePointerEnter(x, y);
     handlePointerButton(MouseButton::Left, true, m_modifiers);
+
+    bool allowed = !blocksTouchScroll(m_pressed);
+    if (allowed && m_pressed && m_pressed->movesWindow()) {
+        for (const View* view = m_pressed->parent(); view; view = view->parent()) {
+            if (dynamic_cast<const WindowHeader*>(view)) {
+                allowed = false;
+                break;
+            }
+        }
+    }
+    touchScrolls()[this] = {{x, y}, {x, y}, false, allowed};
 }
 
 void Window::handleTouchMotion(int32_t id, double x, double y)
 {
     if (id != m_touchId)
         return;
+    if (auto it = touchScrolls().find(this); it != touchScrolls().end()) {
+        TouchScroll& touch = it->second;
+        if (touch.scrolling) {
+            ScrollEvent event;
+            event.deltaX = touch.last.x - x;
+            event.deltaY = touch.last.y - y;
+            event.precise = true;
+            event.modifiers = m_modifiers;
+            touch.last = {x, y};
+            m_pointer = {x, y};
+            handlePointerScroll(event);
+            return;
+        }
+        if (touch.allowed
+            && (std::abs(x - touch.start.x) > kTouchScrollDistance
+                || std::abs(y - touch.start.y) > kTouchScrollDistance)) {
+            const std::shared_ptr<Window*> self = m_self;
+            const PointF start = touch.start;
+            m_pointer = start;
+            ScrollEvent event;
+            event.deltaX = start.x - x;
+            event.deltaY = start.y - y;
+            event.precise = true;
+            event.modifiers = m_modifiers;
+            handlePointerScroll(event);
+            if (!*self)
+                return;
+            if (m_scrollTarget) {
+                if (auto found = touchScrolls().find(this); found != touchScrolls().end()) {
+                    found->second.scrolling = true;
+                    found->second.last = {x, y};
+                }
+                m_pointer = {x, y};
+                if (m_pressed) {
+                    View* view = m_pressed;
+                    m_pressed = nullptr;
+                    // As an ungrab: the release lands nowhere, so nothing is clicked.
+                    PointerEvent cancel = pointerEvent(view);
+                    cancel.position = view->mapFromWindow({-1e9, -1e9});
+                    view->pointerRelease(cancel);
+                    if (!*self)
+                        return;
+                }
+                return;
+            }
+            // Reset any scroller that saw the probe without consuming it.
+            ScrollEvent stop;
+            stop.precise = true;
+            stop.stop = true;
+            stop.modifiers = m_modifiers;
+            handlePointerScroll(stop);
+            if (!*self)
+                return;
+            if (auto found = touchScrolls().find(this); found != touchScrolls().end())
+                found->second.allowed = false;
+        }
+    }
     handlePointerMotion(x, y);
 }
 
@@ -1107,7 +1208,20 @@ void Window::handleTouchUp(int32_t id)
 {
     if (id != m_touchId)
         return;
-    handlePointerButton(MouseButton::Left, false, m_modifiers);
+    bool scrolling = false;
+    if (auto it = touchScrolls().find(this); it != touchScrolls().end()) {
+        scrolling = it->second.scrolling;
+        touchScrolls().erase(it);
+    }
+    if (scrolling) {
+        ScrollEvent stop;
+        stop.precise = true;
+        stop.stop = true;
+        stop.modifiers = m_modifiers;
+        handlePointerScroll(stop);
+    } else {
+        handlePointerButton(MouseButton::Left, false, m_modifiers);
+    }
     // A finger leaves no hover behind.
     handlePointerLeave();
     m_touchId = -1;
@@ -1118,9 +1232,22 @@ void Window::handleTouchCancel()
 {
     if (m_touchId < 0)
         return;
-    // As an ungrab: the release lands nowhere, so nothing is clicked.
-    m_pointer = {-1e9, -1e9};
-    handlePointerButton(MouseButton::Left, false, m_modifiers);
+    bool scrolling = false;
+    if (auto it = touchScrolls().find(this); it != touchScrolls().end()) {
+        scrolling = it->second.scrolling;
+        touchScrolls().erase(it);
+    }
+    if (scrolling) {
+        ScrollEvent stop;
+        stop.precise = true;
+        stop.stop = true;
+        stop.modifiers = m_modifiers;
+        handlePointerScroll(stop);
+    } else {
+        // As an ungrab: the release lands nowhere, so nothing is clicked.
+        m_pointer = {-1e9, -1e9};
+        handlePointerButton(MouseButton::Left, false, m_modifiers);
+    }
     handlePointerLeave();
     m_touchId = -1;
     m_pointerDevice = PointerDevice::TouchPad;
