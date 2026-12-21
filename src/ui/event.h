@@ -76,7 +76,7 @@ struct ScrollEvent
     uint32_t time = 0;
 };
 
-// A touchpad gesture, as zwp_pointer_gestures_v1 reports it.
+// Touchpad gestures and gestures recognized from touchscreen contacts.
 struct GestureEvent
 {
     enum class Type {
@@ -88,6 +88,8 @@ struct GestureEvent
         PinchEnd,
         HoldBegin,
         HoldEnd,
+        // One touchscreen hold, before the default context menu.
+        LongPress,
     };
 
     Type type = Type::SwipeBegin;

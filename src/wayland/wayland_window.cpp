@@ -489,6 +489,8 @@ bool WaylandWindow::presentUnchanged(SizeF size, double scale, bool opaque)
 
 void WaylandWindow::configure(int width, int height, const WindowStates& states)
 {
+    if (m_parent && m_shell)
+        popupOrigin = m_shell->popupOrigin();
     // A status item's width is its own.
     if (m_statusItem && width <= 0)
         width = int(std::ceil(m_window->size().width));

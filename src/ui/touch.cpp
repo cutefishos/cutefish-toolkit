@@ -79,8 +79,14 @@ void TouchSequence::removed(View* view)
 void TouchSequence::down(int32_t id, PointF point, uint32_t time)
 {
     if (m_state != State::Idle) {
-        if (id != m_window->m_touchId && (m_state == State::Pending || m_state == State::Scrolling))
+        if (id != m_window->m_touchId && (m_state == State::Pending || m_state == State::Scrolling)) {
             pinch(id, point, time);
+            // A stationary pickup belongs to a single contact.
+            if (m_state == State::Pending && m_behavior == TouchBehavior::HoldToDrag) {
+                m_timer.stop();
+                m_braking = true;
+            }
+        }
         return;
     }
     if (m_window->m_pressed || !m_window->m_contentView || m_window->blockedByModal())
@@ -91,6 +97,12 @@ void TouchSequence::down(int32_t id, PointF point, uint32_t time)
     m_start = m_point = point;
     m_downTime = time;
     m_braking = false;
+    if (m_window->m_platform->tracksMenu) {
+        m_state = State::Menu;
+        m_menuRoot = m_window->m_self;
+        trackMenu();
+        return;
+    }
     for (View* view = m_window->viewAt(point, false); view; view = view->parent()) {
         const auto* scroll = dynamic_cast<ScrollView*>(view);
         if (scroll && scroll->moving()) {
@@ -115,17 +127,138 @@ void TouchSequence::hold()
         return;
     m_timer.stop();
     m_taps = 0;
-    if (m_behavior == TouchBehavior::HoldToDrag) {
-        m_state = State::Held;
-    } else if (m_behavior == TouchBehavior::SelectText) {
-        m_state = State::Selecting;
-        press(MouseButton::Left, 2);
-    } else {
+    if (m_window->viewAt(m_start, true) != m_target) {
         m_state = State::Ignored;
-        press(MouseButton::Right, 1);
-        if (current())
-            release(MouseButton::Right, false);
+        return;
     }
+    m_state = State::Held;
+    if (m_behavior == TouchBehavior::HoldToDrag
+        && m_target->gesture({.type = GestureEvent::Type::LongPress, .fingers = 1,
+                              .modifiers = m_window->m_modifiers, .time = m_downTime + holdTime})) {
+        if (current())
+            m_state = State::Ignored;
+        return;
+    }
+    if (!current() || m_state != State::Held)
+        return;
+    // A delayed event loop can deliver a drag together with the hold.
+    if (distance(m_start, m_point) >= dragDistance
+        && (m_behavior == TouchBehavior::HoldToDrag || m_behavior == TouchBehavior::SelectText))
+        return;
+    if (m_behavior == TouchBehavior::SelectText) {
+        press(MouseButton::Left, 2);
+        if (!current())
+            return;
+        release(MouseButton::Left, false);
+    }
+    if (current() && m_state == State::Held)
+        showMenu();
+}
+
+void TouchSequence::showMenu()
+{
+    press(MouseButton::Right, 1);
+    if (current())
+        release(MouseButton::Right, false);
+}
+
+void TouchSequence::menuOpened(Window* window, const PopupPlacement& placement)
+{
+    PlatformWindow* platform = window->m_platform.get();
+    platform->tracksMenu = true;
+    if (platform->isHeadless()) {
+        const RectF& rect = placement.anchorRect;
+        const double x = placement.anchor == PopupAnchor::TopRight ? rect.right() : rect.x;
+        const double y = placement.anchor == PopupAnchor::BottomLeft ? rect.bottom() : rect.y;
+        platform->popupOrigin = PointF{x, y} + placement.offset;
+    }
+    // Wayland keeps sending the original contact to the surface it landed on.
+    if (Window* parent = window->parentWindow()) {
+        const auto& touch = parent->m_platform->touch;
+        if (touch && touch->m_state == State::Held)
+            touch->m_menuRoot = window->m_self;
+    }
+}
+
+void TouchSequence::menuClosed(Window* window)
+{
+    window->m_platform->tracksMenu = false;
+    // The popup can outlive its menu until the next turn of the event loop.
+    if (window->m_pointerDevice == PointerDevice::TouchScreen) {
+        window->handlePointerLeave();
+        window->m_pointerDevice = PointerDevice::TouchPad;
+    }
+}
+
+Window* TouchSequence::menuAt(Window* window, PointF& point)
+{
+    for (auto it = window->m_popups.rbegin(); it != window->m_popups.rend(); ++it) {
+        Window* popup = *it;
+        if (!popup->m_platform->tracksMenu || !popup->m_platform->popupOrigin)
+            continue;
+        PointF local = point - *popup->m_platform->popupOrigin;
+        if (Window* hit = menuAt(popup, local)) {
+            point = local;
+            return hit;
+        }
+    }
+    const SizeF size = window->size();
+    return RectF{0, 0, size.width, size.height}.contains(point) ? window : nullptr;
+}
+
+bool TouchSequence::trackMenu()
+{
+    const auto root = m_menuRoot.lock();
+    Window* menu = root ? *root : nullptr;
+    if (!menu || !menu->m_platform->tracksMenu)
+        return false;
+    PointF point = m_point;
+    if (menu != m_window) {
+        if (!menu->m_platform->popupOrigin)
+            return false;
+        point = point - *menu->m_platform->popupOrigin;
+    }
+    Window* hit = menuAt(menu, point);
+    const auto hover = m_menuHover.lock();
+    if (hover && *hover != hit)
+        leaveMenu();
+    if (!hit)
+        return false;
+    // Defer the choice between dragging and entering the menu while crossing its frame.
+    if (m_state == State::Held && hit->viewAt(point, true) == hit->contentView()) {
+        const PointF travel = m_point - m_start;
+        if (m_behavior == TouchBehavior::SelectText && std::abs(travel.x) > std::abs(travel.y))
+            return false;
+        return true;
+    }
+    m_state = State::Menu;
+    m_menuHover = hit->m_self;
+    hit->m_pointerDevice = PointerDevice::TouchScreen;
+    hit->handlePointerEnter(point.x, point.y);
+    return true;
+}
+
+void TouchSequence::leaveMenu()
+{
+    const auto hover = m_menuHover.lock();
+    m_menuHover.reset();
+    if (hover && *hover && (*hover)->m_pointerDevice == PointerDevice::TouchScreen) {
+        (*hover)->handlePointerLeave();
+        if (*hover)
+            (*hover)->m_pointerDevice = PointerDevice::TouchPad;
+    }
+}
+
+void TouchSequence::finishMenu(bool cancelled)
+{
+    const auto hover = m_menuHover.lock();
+    if (!cancelled && hover && *hover && (*hover)->m_platform->tracksMenu
+        && (*hover)->m_pointerDevice == PointerDevice::TouchScreen) {
+        (*hover)->handlePointerButton(MouseButton::Left, true, m_window->m_modifiers, 1);
+        if (current() && *hover && (*hover)->m_platform->tracksMenu)
+            (*hover)->handlePointerButton(MouseButton::Left, false, m_window->m_modifiers);
+    }
+    leaveMenu();
 }
 
 void TouchSequence::press(MouseButton button, int clicks)
@@ -238,6 +371,10 @@ void TouchSequence::move(int32_t id, PointF point, uint32_t time)
         scroll(previous - point, time);
         return;
     }
+    if (m_state == State::Menu) {
+        trackMenu();
+        return;
+    }
     if (m_state == State::Pending || m_state == State::Held) {
         if (m_timer.isActive() && m_downTime && time && time - m_downTime >= holdTime)
             hold();
@@ -245,6 +382,18 @@ void TouchSequence::move(int32_t id, PointF point, uint32_t time)
             return;
         m_timer.stop();
         m_taps = 0;
+        if (m_state == State::Held) {
+            if (trackMenu())
+                return;
+            if (m_behavior != TouchBehavior::HoldToDrag && m_behavior != TouchBehavior::SelectText)
+                return;
+            const auto menu = m_menuRoot.lock();
+            m_menuRoot.reset();
+            if (menu && *menu && (*menu)->m_platform->tracksMenu)
+                (*menu)->handleCloseRequested();
+            if (!current() || m_state != State::Held)
+                return;
+        }
         const PointF delta = m_start - point;
         if (m_state == State::Pending && m_behavior != TouchBehavior::Drag
             && !(m_behavior == TouchBehavior::HorizontalDrag && std::abs(delta.x) > std::abs(delta.y))) {
@@ -252,8 +401,9 @@ void TouchSequence::move(int32_t id, PointF point, uint32_t time)
             return;
         }
         if (m_state == State::Pending || m_state == State::Held) {
-            m_state = State::Dragging;
-            press(MouseButton::Left, 1);
+            const bool selecting = m_behavior == TouchBehavior::SelectText;
+            m_state = selecting ? State::Selecting : State::Dragging;
+            press(MouseButton::Left, selecting ? 2 : 1);
         }
     }
     if (current() && (m_state == State::Dragging || m_state == State::Selecting) && m_window->m_pressed)
@@ -346,7 +496,9 @@ void TouchSequence::finish(uint32_t time, bool cancelled)
     m_state = State::Ignored;
     if (cancelled)
         m_taps = 0;
-    if (state == State::Scrolling) {
+    if (state == State::Menu) {
+        finishMenu(cancelled);
+    } else if (state == State::Scrolling) {
         stopScroll(time, cancelled);
     } else if (state == State::Pinching) {
         View* receiver = std::exchange(m_receiver, nullptr);
@@ -356,22 +508,17 @@ void TouchSequence::finish(uint32_t time, bool cancelled)
         release(MouseButton::Left, cancelled);
         if (current() && !cancelled && state == State::Selecting && m_target) {
             m_start = m_point;
-            press(MouseButton::Right, 1);
-            if (current())
-                release(MouseButton::Right, false);
+            showMenu();
         }
     } else if (!cancelled && state == State::Pending) {
         tap(time);
-    } else if (!cancelled && state == State::Held) {
-        press(MouseButton::Right, 1);
-        if (current())
-            release(MouseButton::Right, false);
     }
     if (!current())
         return;
     m_state = State::Idle;
     m_target = nullptr;
     m_receiver = nullptr;
+    m_menuRoot.reset();
     m_secondId = -1;
     m_window->m_touchId = -1;
     if (m_window->m_pointerDevice == PointerDevice::TouchScreen) {

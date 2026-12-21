@@ -311,6 +311,7 @@ bool EmbeddedWindow::isGrabbingPopup() const
 void EmbeddedWindow::setPopupGeometry(const RectF& geometry)
 {
     m_popupGeometry = geometry;
+    platform()->popupOrigin = PointF{geometry.x, geometry.y};
     if (geometry.width > 0 && geometry.height > 0)
         setSize({geometry.width, geometry.height});
 }

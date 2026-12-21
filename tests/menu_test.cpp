@@ -217,6 +217,90 @@ TEST(MenuTest, ClickChoosesTheRowUnderThePointer)
     EXPECT_EQ(f.chosen, (std::vector<std::string>{"Open"}));
 }
 
+TEST(MenuTest, APressedFingerHighlightsEachRowAndChoosesOnlyWhereItLifts)
+{
+    Fixture f;
+    f.menu.popup(&f.window, {20, 20});
+    Window* popup = f.menu.window();
+    const Image before = popup->grab();
+    constexpr int first = 18;
+    constexpr int last = 82;
+    TestInput::touchDown(*popup, 0, {40, first}, 1000);
+    const Image pressed = popup->grab();
+    EXPECT_NE(pressed.pixel(10, first), before.pixel(10, first));
+    EXPECT_EQ(pressed.pixel(10, last), before.pixel(10, last));
+    TestInput::touchMotion(*popup, 0, {40, 44}, 1020);
+    const Image disabled = popup->grab();
+    EXPECT_EQ(disabled.pixel(10, 44), before.pixel(10, 44));
+    TestInput::touchMotion(*popup, 0, {40, last}, 1040);
+    const Image moved = popup->grab();
+    EXPECT_EQ(moved.pixel(10, first), before.pixel(10, first));
+    EXPECT_NE(moved.pixel(10, last), before.pixel(10, last));
+    EXPECT_TRUE(f.chosen.empty());
+    TestInput::touchUp(*popup, 0, 1060);
+    EXPECT_EQ(f.chosen, (std::vector<std::string>{"Quit"}));
+    EXPECT_EQ(f.closed, 1);
+}
+
+TEST(MenuTest, SlidingOffAMenuOrCancelingNeverSelectsAnAction)
+{
+    Fixture f;
+    f.menu.popup(&f.window, {20, 20});
+    Window* popup = f.menu.window();
+    popup->grab();
+    TestInput::touchDown(*popup, 0, {40, 18}, 1000);
+    TestInput::touchMotion(*popup, 0, {-20, 80}, 1030);
+    TestInput::touchUp(*popup, 0, 1040);
+    ASSERT_TRUE(f.menu.isOpen());
+    TestInput::touchDown(*popup, 1, {40, 18}, 1100);
+    TestInput::touchMotion(*popup, 1, {40, 82}, 1140);
+    TestInput::touchCancel(*popup);
+    EXPECT_TRUE(f.chosen.empty());
+    EXPECT_FALSE(popup->pointerInside());
+}
+
+TEST(MenuTest, APressedFingerCanCrossIntoASubmenu)
+{
+    Fixture f;
+    Menu* more = f.menu.addSubmenu("More");
+    more->addItem("Inside", [&] { f.chosen.push_back("Inside"); });
+    f.menu.popup(&f.window, {20, 20});
+    Window* popup = f.menu.window();
+    popup->grab();
+    TestInput::touchDown(*popup, 0, {40, 18}, 1000);
+    TestInput::touchMotion(*popup, 0, {40, 108}, 1040);
+    ASSERT_TRUE(more->isOpen());
+    more->window()->grab();
+    TestInput::touchMotion(*popup, 0, {popup->size().width + 40, 108}, 1080);
+    EXPECT_TRUE(more->window()->pointerInside());
+    TestInput::touchUp(*popup, 0, 1100);
+    EXPECT_EQ(f.chosen, (std::vector<std::string>{"Inside"}));
+    EXPECT_FALSE(f.menu.isOpen());
+}
+
+TEST(MenuTest, HoldingAtTheEdgeReachesMoreRowsInALongMenu)
+{
+    Fixture f;
+    f.window.setScreenSize({600, 260});
+    f.menu.clear();
+    int chosen = -1;
+    for (int i = 0; i < 40; ++i)
+        f.menu.addItem("Item " + std::to_string(i), [&, i] { chosen = i; });
+    f.menu.popup(&f.window, {20, 20});
+    Window* popup = f.menu.window();
+    popup->grab();
+    const double last = popup->size().height - 10;
+    TestInput::touchDown(*popup, 0, {40, 18}, 1000);
+    TestInput::touchMotion(*popup, 0, {40, last}, 1030);
+    auto& loop = Application::instance()->loop();
+    loop.startTimer(std::chrono::milliseconds(480), false, [&loop] { loop.quit(); });
+    loop.run();
+    popup->grab();
+    EXPECT_EQ(chosen, -1);
+    TestInput::touchUp(*popup, 0, 1520);
+    EXPECT_GT(chosen, int((last - 5) / 26));
+}
+
 TEST(MenuTest, HoverLightsTheRowUnderThePointer)
 {
     Fixture f;

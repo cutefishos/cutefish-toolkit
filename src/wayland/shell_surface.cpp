@@ -91,10 +91,11 @@ struct ShellSurfaceListeners
     {
     }
 
-    static void popupConfigure(void* data, xdg_popup*, int32_t, int32_t, int32_t width,
+    static void popupConfigure(void* data, xdg_popup*, int32_t x, int32_t y, int32_t width,
                                int32_t height)
     {
         auto* self = static_cast<ShellSurface*>(data);
+        self->m_popupOrigin = {double(x), double(y)};
         self->m_pendingWidth = width;
         self->m_pendingHeight = height;
         // A popup is as active as the window the keyboard is with.

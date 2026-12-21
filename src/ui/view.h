@@ -32,7 +32,8 @@ enum class TouchBehavior {
     // A control that takes a drag itself, such as a handle.
     Drag,
     HorizontalDrag,
-    // A swipe scrolls. Moving after a hold drags the item instead.
+    // A swipe scrolls. Handle LongPress to start a drag immediately, or
+    // drag away from the context menu after it opens.
     HoldToDrag,
     // Hold to select a word and drag to extend the selection.
     SelectText,

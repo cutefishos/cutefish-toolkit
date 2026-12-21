@@ -11,6 +11,8 @@
 
 namespace cutefish::ui {
 
+struct PopupPlacement;
+
 class TouchSequence : public std::enable_shared_from_this<TouchSequence>
 {
 public:
@@ -22,12 +24,15 @@ public:
     void cancel();
     void removed(View* view);
     std::optional<PointF> center() const;
+    static void menuOpened(Window* window, const PopupPlacement& placement);
+    static void menuClosed(Window* window);
 
 private:
     enum class State {
         Idle,
         Pending,
         Held,
+        Menu,
         Dragging,
         Selecting,
         Scrolling,
@@ -36,6 +41,11 @@ private:
     };
 
     void hold();
+    void showMenu();
+    static Window* menuAt(Window* window, PointF& point);
+    bool trackMenu();
+    void leaveMenu();
+    void finishMenu(bool cancelled);
     void press(MouseButton button, int clicks);
     void release(MouseButton button, bool cancelled);
     void tap(uint32_t time);
@@ -50,6 +60,8 @@ private:
     Window* m_window;
     base::Timer m_timer;
     State m_state = State::Idle;
+    std::weak_ptr<Window*> m_menuRoot;
+    std::weak_ptr<Window*> m_menuHover;
     TouchBehavior m_behavior = TouchBehavior::Automatic;
     View* m_target = nullptr;
     View* m_receiver = nullptr;

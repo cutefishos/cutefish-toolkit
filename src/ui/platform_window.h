@@ -166,6 +166,9 @@ public:
     // See Window::setPrepareFrameHandler().
     std::function<void()> onPrepareFrame;
     std::shared_ptr<TouchSequence> touch;
+    // The compositor places a popup in the parent's logical coordinates.
+    std::optional<PointF> popupOrigin;
+    bool tracksMenu = false;
 
 protected:
     // Another window's platform side, such as a window a drag carries.
