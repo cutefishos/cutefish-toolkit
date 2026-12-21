@@ -379,6 +379,33 @@ TEST(WindowHintsProtocolTest, SubsurfaceBlurIsSentAndUnset)
     EXPECT_EQ(requests[4].name, "unset_over_subsurfaces");
 }
 
+TEST(WindowHintsProtocolTest, FullScreenBarsCanBeWithdrawnOnTheSameSurface)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    auto connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+    Target target;
+    auto shell = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    shell->setFullScreenBars(0, false);
+    shell->setFullScreenBars(-1, false);
+    shell->setFullScreenBars(40, true);
+    connection->flush();
+    settle(compositor, connection->display());
+
+    auto requests = compositor.hints();
+    std::erase_if(requests, [](const FakeCompositor::Request& request) {
+        return request.name != "set_fullscreen_bars" && request.name != "unset_fullscreen_bars";
+    });
+    ASSERT_EQ(requests.size(), 3u);
+    EXPECT_EQ(requests[0].name, "set_fullscreen_bars");
+    EXPECT_EQ(requests[0].arguments, (std::vector<int64_t>{0, 0}));
+    EXPECT_EQ(requests[1].name, "unset_fullscreen_bars");
+    EXPECT_TRUE(requests[1].arguments.empty());
+    EXPECT_EQ(requests[2].name, "set_fullscreen_bars");
+    EXPECT_EQ(requests[2].arguments, (std::vector<int64_t>{40, 1}));
+}
+
 // Opacity goes out as the hint; a toplevel places itself only where the
 // compositor offers placement, rounded to whole logical pixels, and hears
 // where it went.

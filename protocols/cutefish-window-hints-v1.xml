@@ -201,7 +201,7 @@
         so the bars stay whole below it; with push 0 the window stays where
         it is, under the panel, and the client can follow fullscreen_reveal
         to bring bars of its own down with it. A height of 0 and push 0 are
-        the default. Applies at once and persists until replaced; a negative
+        the default. Applies at once and persists until replaced or unset. A negative
         height or a push other than 0 or 1 is an invalid_value error.
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
@@ -223,6 +223,14 @@
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
       <arg name="level" type="uint" enum="level"/>
+    </request>
+    <request name="unset_fullscreen_bars">
+      <description summary="withdraw the fullscreen bars hint">
+        Restore the initial behavior on this surface. Moving the pointer
+        to the top edge no longer reveals the panel, even in the current
+        fullscreen presentation. A later set_fullscreen_bars enables it again.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
     </request>
     <event name="interactive_resize">
       <description summary="an interactive resize started or ended">

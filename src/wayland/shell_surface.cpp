@@ -641,7 +641,11 @@ void ShellSurface::setInputTransparent(bool transparent)
 
 void ShellSurface::setFullScreenBars(int height, bool push)
 {
-    if (m_connection.windowHints())
+    if (!m_connection.windowHints())
+        return;
+    if (height == -1)
+        cutefish_window_hints_v1_unset_fullscreen_bars(m_connection.windowHints(), m_surface);
+    else
         cutefish_window_hints_v1_set_fullscreen_bars(m_connection.windowHints(), m_surface, std::max(height, 0),
                                                      push ? 1 : 0);
 }

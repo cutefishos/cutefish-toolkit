@@ -276,6 +276,7 @@ public:
     // logical pixels tall. While the panel along the top of the screen is
     // over the window the pointer on them keeps it there, and with `push`
     // the compositor moves the whole window down under the panel. At once.
+    // A height of -1 withdraws the hint. Zero still allows the panel to appear.
     void setFullScreenBars(int height, bool push);
     // While full screen: called as the panel along the top of the screen
     // starts to slide over the window, reaching `offset` logical pixels into
