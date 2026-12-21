@@ -8,6 +8,7 @@
 #include <cmath>
 #include <ctime>
 #include <limits>
+#include <utility>
 
 #include "base/event_loop.h"
 #include "ui/application.h"
@@ -188,9 +189,12 @@ void Scroller::reset(bool restoreBounds)
     m_gesture = false;
     m_coasting = false;
     m_extrapolated = false;
-    m_consumed = false;
+    const bool consumed = std::exchange(m_consumed, false);
     m_velocity = {};
     m_samples.clear();
+    // An axis rejected in favor of a parent gets no stop from that gesture.
+    if (!consumed)
+        m_inputGesture = false;
     m_cancelled |= wasActive;
     if (!restoreBounds || !wasActive)
         return;

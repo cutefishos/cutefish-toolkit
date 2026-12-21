@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <unordered_map>
 #include <utility>
 
 #include "ui/drag.h"
@@ -23,10 +24,32 @@ static int s_layoutDepth = 0;
 // The view whose layout() runs: views under it lay out after it anyway.
 static View* s_layingOut = nullptr;
 
+// Keep the installed View layout, including for applications with their own subclasses.
+static std::unordered_map<const View*, TouchBehavior> touchBehaviors;
+
+void View::setTouchBehavior(TouchBehavior behavior)
+{
+    if (behavior == TouchBehavior::Automatic)
+        touchBehaviors.erase(this);
+    else
+        touchBehaviors[this] = behavior;
+}
+
+TouchBehavior View::touchBehavior() const
+{
+    const auto it = touchBehaviors.find(this);
+    if (it != touchBehaviors.end())
+        return it->second;
+    if (movesWindow())
+        return TouchBehavior::Drag;
+    return acceptsTextInput() ? TouchBehavior::SelectText : TouchBehavior::Automatic;
+}
+
 View::View() = default;
 
 View::~View()
 {
+    touchBehaviors.erase(this);
     forgetBackdrop(this);
     forgetUnderlays(this);
     if (Window* window = this->window())

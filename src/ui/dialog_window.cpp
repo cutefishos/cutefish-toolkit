@@ -206,6 +206,7 @@ public:
         , m_back(addChild<HeaderButton>(std::string(), kButton))
         , m_title(addChild<Label>(std::move(title)))
     {
+        setTouchBehavior(TouchBehavior::Drag);
         m_header->setCloseOnly(true);
         m_title->setFontSize(kTitleSize);
         m_title->setTextAlignment(Label::TextAlignment::Center);
@@ -530,6 +531,7 @@ public:
     ConfirmContent(std::unique_ptr<View> content, bool controls)
         : m_content(content.get())
     {
+        setTouchBehavior(TouchBehavior::Drag);
         addChild(std::move(content));
         if (controls) {
             m_header = addChild<WindowHeader>(kControlsHeaderHeight);

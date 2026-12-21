@@ -209,7 +209,10 @@ void PlatformWindow::notifyDiscarded()
 
 void PlatformWindow::notifyPointerEnter(double x, double y)
 {
-    m_window->handlePointerEnter(x, y);
+    const auto window = m_window->m_self;
+    (*window)->handleTouchCancel();
+    if (*window)
+        (*window)->handlePointerEnter(x, y);
 }
 
 void PlatformWindow::notifyPointerLeave()
@@ -219,12 +222,18 @@ void PlatformWindow::notifyPointerLeave()
 
 void PlatformWindow::notifyPointerMotion(double x, double y)
 {
-    m_window->handlePointerMotion(x, y);
+    const auto window = m_window->m_self;
+    (*window)->handleTouchCancel();
+    if (*window)
+        (*window)->handlePointerMotion(x, y);
 }
 
 void PlatformWindow::notifyPointerButton(MouseButton button, bool pressed, uint32_t modifiers)
 {
-    m_window->handlePointerButton(button, pressed, modifiers);
+    const auto window = m_window->m_self;
+    (*window)->handleTouchCancel();
+    if (*window)
+        (*window)->handlePointerButton(button, pressed, modifiers);
 }
 
 void PlatformWindow::notifyPointerScroll(const ScrollEvent& event)
@@ -257,19 +266,19 @@ void PlatformWindow::notifyGesture(const GestureEvent& event)
     m_window->handleGesture(event);
 }
 
-void PlatformWindow::notifyTouchDown(int32_t id, double x, double y)
+void PlatformWindow::notifyTouchDown(int32_t id, double x, double y, uint32_t time)
 {
-    m_window->handleTouchDown(id, x, y);
+    m_window->handleTouchDown(id, x, y, time);
 }
 
-void PlatformWindow::notifyTouchMotion(int32_t id, double x, double y)
+void PlatformWindow::notifyTouchMotion(int32_t id, double x, double y, uint32_t time)
 {
-    m_window->handleTouchMotion(id, x, y);
+    m_window->handleTouchMotion(id, x, y, time);
 }
 
-void PlatformWindow::notifyTouchUp(int32_t id)
+void PlatformWindow::notifyTouchUp(int32_t id, uint32_t time)
 {
-    m_window->handleTouchUp(id);
+    m_window->handleTouchUp(id, time);
 }
 
 void PlatformWindow::notifyTouchCancel()

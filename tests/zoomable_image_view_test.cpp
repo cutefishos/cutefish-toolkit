@@ -175,3 +175,37 @@ TEST_F(ZoomableImageViewTest, ATopInsetFitsBelowTheHeaderAndPansUnderIt)
     view->setScrollPosition({0, 0});
     EXPECT_NEAR(view->imagePoint({50, 20}).y, 0, 1e-9);
 }
+
+TEST_F(ZoomableImageViewTest, AddingAFingerDuringAPanKeepsTheNewAnchor)
+{
+    show(writePng("pan.png", 400, 400));
+    view->zoomTo(1, {50, 50}, false);
+    TestInput::touchDown(*window, 1, {45, 60}, 1000);
+    TestInput::touchMotion(*window, 1, {25, 60}, 1020);
+    TestInput::touchDown(*window, 2, {65, 60}, 1040);
+    const PointF before = view->imagePoint({45, 60});
+    TestInput::touchMotion(*window, 2, {85, 60}, 1060);
+    const PointF after = view->imagePoint({55, 60});
+    EXPECT_DOUBLE_EQ(view->zoom(), 1.5);
+    EXPECT_NEAR(after.x, before.x, 0.5);
+    EXPECT_NEAR(after.y, before.y, 0.5);
+    TestInput::touchUp(*window, 2, 1080);
+    TestInput::touchUp(*window, 1, 1100);
+}
+
+TEST_F(ZoomableImageViewTest, TouchPinchFollowsTheMovingMidpoint)
+{
+    show(writePng("touch.png", 400, 400));
+    const PointF before = view->imagePoint({40, 60});
+    TestInput::touchDown(*window, 1, {20, 60}, 1000);
+    TestInput::touchDown(*window, 2, {60, 60}, 1010);
+    TestInput::touchMotion(*window, 2, {100, 60}, 1020);
+    EXPECT_DOUBLE_EQ(view->zoom(), 0.5);
+    const PointF after = view->imagePoint({60, 60});
+    EXPECT_NEAR(after.x, before.x, 0.5);
+    EXPECT_NEAR(after.y, before.y, 0.5);
+    TestInput::touchUp(*window, 2, 1040);
+    TestInput::touchUp(*window, 1, 1050);
+    EXPECT_FALSE(window->touchCenter());
+    EXPECT_DOUBLE_EQ(view->zoom(), 0.5);
+}

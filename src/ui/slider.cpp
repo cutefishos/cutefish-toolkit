@@ -24,7 +24,10 @@ static constexpr double kShadowSigma = 5;
 static constexpr double kShadowRadius = 10;
 static constexpr double kShadowOffset = 4;
 
-Slider::Slider() = default;
+Slider::Slider()
+{
+    setTouchBehavior(TouchBehavior::HorizontalDrag);
+}
 
 void Slider::setRange(double from, double to)
 {

@@ -254,6 +254,7 @@ add_library(cutefish-toolkit SHARED
     ui/toggle_control.cpp
     ui/view.cpp
     ui/view_underlay.cpp
+    ui/touch.cpp
     ui/window.cpp
     ui/window_compositing.cpp
     ui/window_controls.cpp

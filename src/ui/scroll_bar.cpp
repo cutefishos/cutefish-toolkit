@@ -25,6 +25,7 @@ ScrollBar::ScrollBar(Orientation orientation)
     , m_startPadding(inset)
     , m_endPadding(inset)
 {
+    setTouchBehavior(TouchBehavior::Drag);
 }
 
 ScrollBar::~ScrollBar()

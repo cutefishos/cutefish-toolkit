@@ -232,6 +232,15 @@ TEST(TestDriverTest, Clicks)
     EXPECT_TRUE(fixture.failed("no view named \"form:missing\""));
 }
 
+TEST(TestDriverTest, TapsWhatShowsOfAView)
+{
+    Fixture fixture;
+    EXPECT_TRUE(fixture.driver.tap("form:ok"));
+    EXPECT_EQ(fixture.okClicks, 1);
+    EXPECT_FALSE(fixture.driver.tap("form:hidden"));
+    EXPECT_EQ(fixture.hiddenClicks, 0);
+}
+
 TEST(TestDriverTest, ClicksWhatShowsOfAView)
 {
     Fixture fixture;

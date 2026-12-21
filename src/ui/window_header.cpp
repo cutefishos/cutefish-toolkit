@@ -67,6 +67,7 @@ WindowHeader::WindowHeader(double height)
     , m_minimize(m_zone->addChild<HeaderButton>("minimize", kButton))
     , m_maximize(m_zone->addChild<MaximizeButton>())
 {
+    setTouchBehavior(TouchBehavior::Drag);
     for (HeaderButton* button : {m_close, m_minimize, m_maximize})
         button->setWindowControl(true);
     static_cast<ControlsZone*>(m_zone)->onHoverChanged = [this](bool hovered) {

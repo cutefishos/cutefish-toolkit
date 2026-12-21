@@ -21,6 +21,7 @@ class SkCanvas;
 namespace cutefish::ui {
 
 class Menu;
+class TouchSequence;
 class Window;
 
 // What the bar says to a status item's window.
@@ -164,6 +165,7 @@ public:
     std::function<void(int offset, int durationMs)> onFullScreenReveal;
     // See Window::setPrepareFrameHandler().
     std::function<void()> onPrepareFrame;
+    std::shared_ptr<TouchSequence> touch;
 
 protected:
     // Another window's platform side, such as a window a drag carries.
@@ -188,9 +190,9 @@ protected:
     void notifyKey(const KeyEvent& event, bool pressed);
     void notifyHold();
     void notifyGesture(const GestureEvent& event);
-    void notifyTouchDown(int32_t id, double x, double y);
-    void notifyTouchMotion(int32_t id, double x, double y);
-    void notifyTouchUp(int32_t id);
+    void notifyTouchDown(int32_t id, double x, double y, uint32_t time);
+    void notifyTouchMotion(int32_t id, double x, double y, uint32_t time);
+    void notifyTouchUp(int32_t id, uint32_t time);
     void notifyTouchCancel();
     void notifyTextInput(const TextInputEvent& event);
     uint32_t notifyDragEnter(double x, double y, DropOffer* offer, uint32_t modifiers);

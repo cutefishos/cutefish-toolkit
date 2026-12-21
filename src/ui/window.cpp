@@ -35,6 +35,7 @@
 #include "ui/text_context.h"
 #include "ui/text_lines.h"
 #include "ui/theme.h"
+#include "ui/touch.h"
 #include "ui/trusted_connection.h"
 #include "ui/view.h"
 #include "ui/window_header.h"
@@ -255,6 +256,7 @@ void Window::releasePresentation()
 
 Window::~Window()
 {
+    m_platform->touch.reset();
     presentationHolds().erase(this);
     // A window closed right after a resize still keeps it.
     if (m_saveTimer) {
@@ -592,8 +594,11 @@ void Window::show()
     fitContentHeight();
     m_platform->show(int(std::ceil(m_size.width)), int(std::ceil(m_size.height)));
     // A modal dialog takes the pointer from its parent, which it blocks.
-    if (m_modal && m_transientParent && m_transientParent->m_pointerInside)
-        m_transientParent->handlePointerLeave();
+    if (m_modal && m_transientParent) {
+        m_transientParent->handleTouchCancel();
+        if (m_transientParent->m_pointerInside)
+            m_transientParent->handlePointerLeave();
+    }
 }
 
 bool Window::blockedByModal() const
@@ -610,6 +615,7 @@ void Window::hide()
 {
     if (m_hidden)
         return;
+    handleTouchCancel();
     if (!m_platform->isEmbedded()) {
         // Keys a closed popup would still take until it goes.
         if (m_parent)
@@ -908,15 +914,19 @@ void Window::handlePointerMotion(double x, double y)
     m_pointer = {x, y};
     m_pointerInside = true;
     pointerMoved(this, from, wasInside);
+    const auto self = m_self;
     if (m_pressed)
         m_pressed->pointerMove(pointerEvent(m_pressed));
+    if (!*self)
+        return;
     if (m_pressed && pressMovesWindow()) {
         View* view = m_pressed;
         // As an ungrab: the release lands nowhere, so nothing is clicked.
         PointerEvent event = pointerEvent(view);
         event.position = view->mapFromWindow({-1e9, -1e9});
         view->pointerRelease(event);
-        startMove();
+        if (*self)
+            startMove();
         return;
     }
     updateHover();
@@ -936,7 +946,7 @@ bool Window::pressMovesWindow() const
     return false;
 }
 
-void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modifiers)
+void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modifiers, int clicks)
 {
     m_modifiers = modifiers;
     if (!m_contentView)
@@ -948,7 +958,10 @@ void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modi
             m_pressed = nullptr;
             PointerEvent event = pointerEvent(view);
             event.button = button;
+            const auto self = m_self;
             view->pointerRelease(event);
+            if (!*self)
+                return;
         }
         updateHover();
         return;
@@ -957,8 +970,11 @@ void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modi
     interruptFrameClients(int(FrameClient::Interruption::Input));
     m_toolTipDismissed = m_toolTipOwner;
     hideToolTip();
+    const auto self = m_self;
     if (onPointerPressed)
         onPointerPressed(m_pointer, button);
+    if (!*self)
+        return;
 
     // Presses close together in time and place count up, for double clicks.
     const uint64_t now = monotonicNs();
@@ -966,8 +982,8 @@ void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modi
             && now - m_lastPressNs < kDoubleClickNs
             && std::hypot(m_pointer.x - m_lastPressPosition.x,
                           m_pointer.y - m_lastPressPosition.y) <= kDoubleClickDistance;
-    m_clickCount = repeated ? m_clickCount + 1 : 1;
-    m_lastPressNs = now;
+    m_clickCount = clicks ? clicks : (repeated ? m_clickCount + 1 : 1);
+    m_lastPressNs = clicks ? 0 : now;
     m_lastPressPosition = m_pointer;
     m_lastPressButton = button;
 
@@ -983,12 +999,13 @@ void Window::handlePointerButton(MouseButton button, bool pressed, uint32_t modi
             break;
         }
     }
-    if (target) {
+    if (*self && target && target == m_pressed) {
         PointerEvent event = pointerEvent(target);
         event.button = button;
         target->pointerPress(event);
     }
-    updateCursor();
+    if (*self)
+        updateCursor();
 }
 
 void Window::handlePointerScroll(const ScrollEvent& event)
@@ -1082,48 +1099,6 @@ void Window::handleGesture(const GestureEvent& event)
         m_gestureTarget = nullptr;
     if (target)
         target->gesture(event);
-}
-
-// The first touch point drives the pointer as synthesized mouse events; the
-// others are not taken.
-void Window::handleTouchDown(int32_t id, double x, double y)
-{
-    if (m_touchId >= 0)
-        return;
-    m_touchId = id;
-    m_pointerDevice = PointerDevice::TouchScreen;
-    handlePointerEnter(x, y);
-    handlePointerButton(MouseButton::Left, true, m_modifiers);
-}
-
-void Window::handleTouchMotion(int32_t id, double x, double y)
-{
-    if (id != m_touchId)
-        return;
-    handlePointerMotion(x, y);
-}
-
-void Window::handleTouchUp(int32_t id)
-{
-    if (id != m_touchId)
-        return;
-    handlePointerButton(MouseButton::Left, false, m_modifiers);
-    // A finger leaves no hover behind.
-    handlePointerLeave();
-    m_touchId = -1;
-    m_pointerDevice = PointerDevice::TouchPad;
-}
-
-void Window::handleTouchCancel()
-{
-    if (m_touchId < 0)
-        return;
-    // As an ungrab: the release lands nowhere, so nothing is clicked.
-    m_pointer = {-1e9, -1e9};
-    handlePointerButton(MouseButton::Left, false, m_modifiers);
-    handlePointerLeave();
-    m_touchId = -1;
-    m_pointerDevice = PointerDevice::TouchPad;
 }
 
 void Window::handleDragEnter(double x, double y, DropOffer* offer, uint32_t modifiers)
@@ -1356,6 +1331,8 @@ PointerEvent Window::pointerEvent(const View* view) const
 
 void Window::viewRemoved(View* view)
 {
+    if (m_platform && m_platform->touch)
+        m_platform->touch->removed(view);
     if (m_toolTipOwner && view->contains(m_toolTipOwner))
         hideToolTip();
     if (m_toolTipDismissed && view->contains(m_toolTipDismissed))
@@ -1392,6 +1369,8 @@ void Window::viewRemoved(View* view)
 
 void Window::viewDestroyed(View* view)
 {
+    if (m_platform && m_platform->touch)
+        m_platform->touch->removed(view);
     if (m_toolTipDismissed == view)
         m_toolTipDismissed = nullptr;
     if (m_toolTipOwner == view) {

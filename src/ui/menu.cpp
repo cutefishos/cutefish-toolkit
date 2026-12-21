@@ -347,6 +347,8 @@ protected:
 
     void pointerRelease(const PointerEvent& event) override
     {
+        if (event.device == PointerDevice::TouchScreen && event.button != MouseButton::Left)
+            return;
         // Choosing is on release, over the row the pointer is on then; a row
         // with a submenu only opens it.
         const int row = rowAt(event.position);

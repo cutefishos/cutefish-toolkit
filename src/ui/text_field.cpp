@@ -324,6 +324,7 @@ struct TextField::Private
 TextField::TextField(std::string text)
     : d(std::make_unique<Private>())
 {
+    setTouchBehavior(TouchBehavior::SelectText);
     d->self = std::make_shared<TextField*>(this);
     d->edit.setText(std::move(text));
     d->savedRevision = d->edit.revision();

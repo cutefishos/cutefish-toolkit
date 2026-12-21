@@ -26,6 +26,18 @@ struct Layer;
 class Painter;
 class Window;
 
+enum class TouchBehavior {
+    // Tap, scroll the nearest accepting ancestor, or hold for a context menu.
+    Automatic,
+    // A control that takes a drag itself, such as a handle.
+    Drag,
+    HorizontalDrag,
+    // A swipe scrolls. Moving after a hold drags the item instead.
+    HoldToDrag,
+    // Hold to select a word and drag to extend the selection.
+    SelectText,
+};
+
 enum class Alignment {
     // The layout's own: start in a column, centre in a row.
     Default,
@@ -248,6 +260,9 @@ public:
     // to the topmost one under the pointer, which keeps it until the release.
     virtual bool acceptsPointer() const { return false; }
 
+    void setTouchBehavior(TouchBehavior behavior);
+    TouchBehavior touchBehavior() const;
+
     // The view is hovered while the pointer is within it, whatever is above it
     // inside it, and hears where the pointer is (hoverMove) on entering, on
     // every move, and when a layout or a scroll moves it under a still pointer.
@@ -313,6 +328,7 @@ private:
     friend class BlurredCopy;
     friend class HeaderBackdrop;
     friend class TestInput;
+    friend class TouchSequence;
     friend class Window;
 
     // Every view's measurements, in every window.

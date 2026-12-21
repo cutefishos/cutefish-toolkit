@@ -317,6 +317,18 @@ bool TestDriver::click(const std::string& name, MouseButton button)
     return true;
 }
 
+bool TestDriver::tap(const std::string& name, uint32_t durationMs)
+{
+    PointF point;
+    if (!reach(name, point))
+        return false;
+    const uint32_t time = uint32_t(monotonicNow() / 1000000);
+    TestInput::touchDown(m_window, 0, point, time);
+    TestInput::touchUp(m_window, 0, time + durationMs);
+    layout();
+    return true;
+}
+
 bool TestDriver::scroll(const std::string& name, const ScrollEvent& event)
 {
     PointF point;

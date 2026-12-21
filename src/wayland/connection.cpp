@@ -463,7 +463,7 @@ struct ConnectionListeners
         return nullptr;
     }
 
-    static void touchDown(void* data, wl_touch*, uint32_t serial, uint32_t, wl_surface* surface,
+    static void touchDown(void* data, wl_touch*, uint32_t serial, uint32_t time, wl_surface* surface,
                           int32_t id, wl_fixed_t x, wl_fixed_t y)
     {
         auto* self = static_cast<Connection*>(data);
@@ -473,23 +473,23 @@ struct ConnectionListeners
         self->m_buttonSerial = serial;
         self->m_inputSerial = serial;
         self->m_touchFocus.emplace_back(id, shell);
-        shell->delegate()->touchDown(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+        shell->delegate()->touchDown(id, wl_fixed_to_double(x), wl_fixed_to_double(y), time);
     }
 
-    static void touchUp(void* data, wl_touch*, uint32_t, uint32_t, int32_t id)
+    static void touchUp(void* data, wl_touch*, uint32_t, uint32_t time, int32_t id)
     {
         auto* self = static_cast<Connection*>(data);
         ShellSurface* shell = touchFocus(self, id);
         std::erase_if(self->m_touchFocus, [id](const auto& point) { return point.first == id; });
         if (shell)
-            shell->delegate()->touchUp(id);
+            shell->delegate()->touchUp(id, time);
     }
 
-    static void touchMotion(void* data, wl_touch*, uint32_t, int32_t id, wl_fixed_t x, wl_fixed_t y)
+    static void touchMotion(void* data, wl_touch*, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y)
     {
         auto* self = static_cast<Connection*>(data);
         if (ShellSurface* shell = touchFocus(self, id))
-            shell->delegate()->touchMotion(id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+            shell->delegate()->touchMotion(id, wl_fixed_to_double(x), wl_fixed_to_double(y), time);
     }
 
     static void touchFrame(void*, wl_touch*)

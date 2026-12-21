@@ -82,6 +82,8 @@ public:
     // shows, hidden views of the name left out, which must take the pointer
     // there itself or through a view inside or around it.
     bool click(const std::string& name, MouseButton button = MouseButton::Left);
+    // A finger at the same point as click(), held for the requested duration.
+    bool tap(const std::string& name, uint32_t durationMs = 80);
     bool focus(const std::string& name);
     // A wheel or touchpad scroll over the middle of what shows of the view,
     // reached as for a click.

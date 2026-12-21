@@ -14,6 +14,7 @@ SidebarDivider::SidebarDivider(double minimumWidth, double maximumWidth, double 
     , m_default(defaultWidth)
     , m_width(defaultWidth)
 {
+    setTouchBehavior(TouchBehavior::Drag);
 }
 
 double SidebarDivider::clamped(double width) const

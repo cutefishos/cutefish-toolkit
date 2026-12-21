@@ -150,14 +150,13 @@ public:
     // the focused text view.
     void textInput(const TextInputEvent& event);
 
-    // Touch points in the window's logical coordinates. The first point
-    // drives the pointer as synthesized mouse events: a press,
-    // moves and a release with PointerEvent::device TouchScreen and no
-    // hover left behind; other points are not taken. Cancel releases
-    // without a click.
+    // Touch positions are logical pixels. Times are milliseconds on a monotonic clock, or zero.
     void touchDown(int32_t id, PointF position);
+    void touchDown(int32_t id, PointF position, uint32_t time);
     void touchMotion(int32_t id, PointF position);
+    void touchMotion(int32_t id, PointF position, uint32_t time);
     void touchUp(int32_t id);
+    void touchUp(int32_t id, uint32_t time);
     void touchCancel();
     // A touchpad gesture over the window, see View::gesture(). A hold's
     // begin also stops whatever coasts, as on Wayland.

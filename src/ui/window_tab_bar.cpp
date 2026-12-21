@@ -129,6 +129,7 @@ public:
         , m_label(addChild<Label>(m_title))
         , m_close(addChild<CloseButton>(bar, this))
     {
+        setTouchBehavior(TouchBehavior::HoldToDrag);
         m_label->setFontSize(12);
         m_label->setElide(Label::Elide::Middle);
         m_label->setTextAlignment(Label::TextAlignment::Center);
@@ -350,7 +351,7 @@ protected:
         if (m_didDrag) {
             m_didDrag = false;
             if (!m_held)
-                m_bar->endDrag(true);
+                m_bar->endDrag(event.device != PointerDevice::TouchScreen || window()->pointerInside());
             return;
         }
         if (!localRect().contains(event.position) || event.button != m_pressButton)

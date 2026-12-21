@@ -188,7 +188,7 @@ public:
     void pointerScroll(const ScrollEvent&) override {}
     void pointerHold() override {}
     void pointerGesture(const GestureEvent& event) override { gestures.push_back(event); }
-    void touchDown(int32_t, double, double) override { ++touchesDown; }
+    void touchDown(int32_t, double, double, uint32_t) override { ++touchesDown; }
     void touchCancel() override { ++touchesCancelled; }
     void keyboardEnter() override { ++keyboardEntered; }
     void keyboardLeave() override { ++keyboardLeft; }

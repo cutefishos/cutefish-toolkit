@@ -730,19 +730,19 @@ void WaylandWindow::pointerGesture(const GestureEvent& event)
     notifyGesture(event);
 }
 
-void WaylandWindow::touchDown(int32_t id, double x, double y)
+void WaylandWindow::touchDown(int32_t id, double x, double y, uint32_t time)
 {
-    notifyTouchDown(id, x, y);
+    notifyTouchDown(id, x, y, time);
 }
 
-void WaylandWindow::touchMotion(int32_t id, double x, double y)
+void WaylandWindow::touchMotion(int32_t id, double x, double y, uint32_t time)
 {
-    notifyTouchMotion(id, x, y);
+    notifyTouchMotion(id, x, y, time);
 }
 
-void WaylandWindow::touchUp(int32_t id)
+void WaylandWindow::touchUp(int32_t id, uint32_t time)
 {
-    notifyTouchUp(id);
+    notifyTouchUp(id, time);
 }
 
 void WaylandWindow::touchCancel()

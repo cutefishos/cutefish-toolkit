@@ -254,6 +254,11 @@ void ScrollView::layout()
     applyPosition(position);
 }
 
+bool ScrollView::moving() const
+{
+    return d->instance && d->instance->isActive() && d->instance->isScrolling();
+}
+
 bool ScrollView::scroll(const ScrollEvent& event)
 {
     Scroller* scroller = d->scroller();

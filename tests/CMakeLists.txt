@@ -74,6 +74,7 @@ add_executable(cutefish-toolkit-tests
     text_field_test.cpp
     text_layout_test.cpp
     text_metrics_test.cpp
+    touch_test.cpp
     window_test.cpp
     window_tab_bar_test.cpp
     window_hints_test.cpp

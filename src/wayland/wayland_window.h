@@ -132,9 +132,9 @@ private:
     void key(const KeyEvent& event, bool pressed) override;
     void pointerHold() override;
     void pointerGesture(const GestureEvent& event) override;
-    void touchDown(int32_t id, double x, double y) override;
-    void touchMotion(int32_t id, double x, double y) override;
-    void touchUp(int32_t id) override;
+    void touchDown(int32_t id, double x, double y, uint32_t time) override;
+    void touchMotion(int32_t id, double x, double y, uint32_t time) override;
+    void touchUp(int32_t id, uint32_t time) override;
     void touchCancel() override;
     void textInput(const TextInputEvent& event) override;
     void configureBounds(int width, int height) override;

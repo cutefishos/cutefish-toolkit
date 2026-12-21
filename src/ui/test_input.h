@@ -32,6 +32,10 @@ public:
     static void release(Window& window, PointF position, MouseButton button = MouseButton::Left);
     static void click(Window& window, PointF position, MouseButton button = MouseButton::Left);
     static void scroll(Window& window, PointF position, const ScrollEvent& event);
+    static void touchDown(Window& window, int32_t id, PointF position, uint32_t time = 0);
+    static void touchMotion(Window& window, int32_t id, PointF position, uint32_t time = 0);
+    static void touchUp(Window& window, int32_t id, uint32_t time = 0);
+    static void touchCancel(Window& window);
     // Fingers coming to rest on the touchpad.
     static void hold(Window& window);
     // A touchpad swipe, pinch or hold event, where the pointer is.

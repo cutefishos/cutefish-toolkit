@@ -437,6 +437,8 @@ void ZoomableImageView::layout()
 
 bool ZoomableImageView::scroll(const ScrollEvent& event)
 {
+    if (event.stop && window() && window()->touchCenter())
+        return ScrollView::scroll(event);
     if (!(event.modifiers & ControlModifier)) {
         // A pan ends a running zoom, or its anchor would pull the view back.
         if (m_animation && m_animation->isRunning()) {
@@ -457,12 +459,21 @@ bool ZoomableImageView::gesture(const GestureEvent& event)
 {
     if (event.type == GestureEvent::Type::PinchBegin) {
         m_pinchScale = 1;
+        if (window() && window()->touchCenter())
+            zoomTo(m_zoom, mapFromWindow(*window()->touchCenter()), false);
         return true;
     }
     if (event.type == GestureEvent::Type::PinchUpdate) {
         const double delta = event.scale / m_pinchScale;
         m_pinchScale = event.scale;
-        zoomTo(m_zoom * delta, m_pointer, false);
+        if (window() && window()->touchCenter()) {
+            m_anchorView = mapFromWindow(*window()->touchCenter());
+            const double target = std::clamp(m_zoom * delta, fitZoom(), maxZoom());
+            m_fitted = std::abs(target - fitZoom()) < 0.0001;
+            setZoom(target);
+        } else {
+            zoomTo(m_zoom * delta, m_pointer, false);
+        }
         return true;
     }
     return event.type == GestureEvent::Type::PinchEnd;

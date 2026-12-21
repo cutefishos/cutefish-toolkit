@@ -79,6 +79,9 @@ protected:
     virtual void positionChanged() {}
 
 private:
+    friend class TouchSequence;
+    bool moving() const;
+
     struct Private;
 
     void applyPosition(PointF position);
