@@ -121,6 +121,8 @@ struct ShellSurfaceListeners
         auto* self = static_cast<ShellSurface*>(data);
         wl_callback_destroy(callback);
         self->m_frameCallback = nullptr;
+        if (!self->m_mapped)
+            self->mapped();
         self->m_delegate->frameDone();
     }
 
@@ -346,6 +348,9 @@ void ShellSurface::createXdgSurface()
 ShellSurface::~ShellSurface()
 {
     m_connection.forget(this);
+    setWaitedParent(nullptr);
+    for (ShellSurface* child : m_waitingChildren)
+        child->m_waitedParent = nullptr;
     for (auto* feedback : m_feedbacks)
         wp_presentation_feedback_destroy(feedback);
     if (m_frameCallback)
@@ -427,6 +432,7 @@ void ShellSurface::setParent(ShellSurface* parent, bool modal)
     if (!m_xdgToplevel)
         return;
     xdg_toplevel_set_parent(m_xdgToplevel, parent ? parent->m_xdgToplevel : nullptr);
+    setWaitedParent(parent && !parent->m_mapped ? parent : nullptr);
     if (!m_dialog && m_connection.dialogManager())
         m_dialog = xdg_wm_dialog_v1_get_xdg_dialog(m_connection.dialogManager(), m_xdgToplevel);
     if (m_dialog) {
@@ -434,6 +440,25 @@ void ShellSurface::setParent(ShellSurface* parent, bool modal)
             xdg_dialog_v1_set_modal(m_dialog);
         else
             xdg_dialog_v1_unset_modal(m_dialog);
+    }
+}
+
+void ShellSurface::setWaitedParent(ShellSurface* parent)
+{
+    if (m_waitedParent)
+        std::erase(m_waitedParent->m_waitingChildren, this);
+    m_waitedParent = parent;
+    if (parent)
+        parent->m_waitingChildren.push_back(this);
+}
+
+// xdg_toplevel.set_parent with an unmapped parent sets none.
+void ShellSurface::mapped()
+{
+    m_mapped = true;
+    for (ShellSurface* child : std::vector<ShellSurface*>(m_waitingChildren)) {
+        child->setWaitedParent(nullptr);
+        xdg_toplevel_set_parent(child->m_xdgToplevel, m_xdgToplevel);
     }
 }
 
@@ -445,6 +470,7 @@ void ShellSurface::setForeignParent(const std::string& handle, bool modal)
         zxdg_imported_v2_destroy(m_imported);
         m_imported = nullptr;
     }
+    setWaitedParent(nullptr);
     std::string name = handle;
     if (name.rfind("wayland:", 0) == 0)
         name.erase(0, 8);

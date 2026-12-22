@@ -138,7 +138,8 @@ public:
     void setMaximized(bool maximized);
     void setFullScreen(bool fullScreen);
     void minimize();
-    // A dialog of the parent: kept above it, modal when asked.
+    // A dialog of the parent: kept above it, modal when asked. A parent that
+    // is yet to map takes effect once it has.
     void setParent(ShellSurface* parent, bool modal);
     // A dialog of another client's toplevel, from its exported handle
     // (with or without the "wayland:" prefix); empty clears it.
@@ -218,6 +219,8 @@ private:
     void createSurface();
     void requestFrame();
     void createXdgSurface();
+    void setWaitedParent(ShellSurface* parent);
+    void mapped();
 
     Connection& m_connection;
     Delegate* m_delegate;
@@ -233,6 +236,11 @@ private:
     cutefish_status_item_v1* m_statusItem = nullptr;
     wl_callback* m_frameCallback = nullptr;
     ShellSurface* m_parent = nullptr;
+    // The toplevel parent that has not mapped yet, and the toplevels waiting
+    // for this one to.
+    ShellSurface* m_waitedParent = nullptr;
+    std::vector<ShellSurface*> m_waitingChildren;
+    bool m_mapped = false;
     // The outputs the surface is on, the first entered first.
     std::vector<wl_output*> m_outputs;
     // The request of the same name hides the type in C++.

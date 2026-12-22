@@ -14,6 +14,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <wayland-client.h>
@@ -108,6 +109,24 @@ public:
         return m_surfaceRequests;
     }
 
+    // Whether each xdg_toplevel.set_parent named a parent.
+    std::vector<bool> parentRequests()
+    {
+        std::lock_guard lock(m_mutex);
+        return m_parentRequests;
+    }
+
+    // wl_callback.done for every frame callback out.
+    void sendFrameDone()
+    {
+        post([this] {
+            for (wl_resource* callback : std::exchange(m_frameCallbacks, {})) {
+                wl_callback_send_done(callback, 0);
+                wl_resource_destroy(callback);
+            }
+        });
+    }
+
     // An xdg_surface.configure for the surface made last.
     void sendConfigure()
     {
@@ -154,6 +173,8 @@ private:
             m_surfaces.push_back(resource);
         else if (&interface == &xdg_surface_interface)
             m_xdgSurfaces.push_back(resource);
+        else if (&interface == &wl_callback_interface)
+            m_frameCallbacks.push_back(resource);
     }
 
     static int dispatch(const void*, void* object, uint32_t, const wl_message* message, wl_argument* arguments)
@@ -184,6 +205,9 @@ private:
         } else if (wl_resource_instance_of(resource, &wl_surface_interface, nullptr)) {
             std::lock_guard lock(self->m_mutex);
             self->m_surfaceRequests.push_back(request.name);
+        } else if (request.name == "set_parent") {
+            std::lock_guard lock(self->m_mutex);
+            self->m_parentRequests.push_back(arguments[0].o != nullptr);
         }
         return 0;
     }
@@ -217,6 +241,8 @@ private:
     std::vector<wl_resource*> m_surfaces;
     std::vector<wl_resource*> m_xdgSurfaces;
     std::vector<std::string> m_surfaceRequests;
+    std::vector<bool> m_parentRequests;
+    std::vector<wl_resource*> m_frameCallbacks;
 };
 
 class Target final : public wayland::ShellSurface::Delegate
@@ -513,4 +539,65 @@ TEST(WindowHintsProtocolTest, UnchangedFrameCommitsWithoutBuffer)
     EXPECT_FALSE(shell->canCommitUnchanged(200, 100, true));
     shell->prepareCommit(200, 100, true);
     EXPECT_TRUE(shell->canCommitUnchanged(200, 100, true));
+}
+
+// A compositor takes a parent that has not mapped for none, so it is named
+// again once the parent's first frame is in, and only then.
+TEST(ShellSurfaceParentTest, AParentThatMapsLaterIsNamedAgain)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+
+    Target target;
+    const auto toplevel = [&] { return std::make_unique<wayland::ShellSurface>(*connection, &target); };
+    const auto parentRequests = [&] {
+        connection->flush();
+        settle(compositor, connection->display());
+        return compositor.parentRequests();
+    };
+    auto parent = toplevel();
+    auto child = toplevel();
+    auto freed = toplevel();
+    auto closed = toplevel();
+    child->setParent(parent.get(), false);
+    freed->setParent(parent.get(), false);
+    freed->setParent(nullptr, false);
+    closed->setParent(parent.get(), false);
+    closed.reset();
+    EXPECT_EQ(parentRequests(), (std::vector<bool>{true, true, false, true}));
+
+    parent->prepareCommit(200, 100, true);
+    wl_surface_commit(parent->surface());
+    EXPECT_EQ(parentRequests().size(), 4u);
+    compositor.sendFrameDone();
+    EXPECT_EQ(parentRequests(), (std::vector<bool>{true, true, false, true, true}));
+
+    // A mapped parent is named once.
+    parent->prepareCommit(200, 100, true);
+    wl_surface_commit(parent->surface());
+    compositor.sendFrameDone();
+    EXPECT_EQ(parentRequests().size(), 5u);
+    freed->setParent(parent.get(), false);
+    EXPECT_EQ(parentRequests().size(), 6u);
+}
+
+TEST(ShellSurfaceParentTest, AParentClosedBeforeItMapsIsForgotten)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+
+    Target target;
+    auto parent = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    auto child = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    child->setParent(parent.get(), false);
+    parent.reset();
+    child->setParent(nullptr, false);
+    child.reset();
+    connection->flush();
+    settle(compositor, connection->display());
+    EXPECT_EQ(compositor.parentRequests(), (std::vector<bool>{true, false}));
 }
