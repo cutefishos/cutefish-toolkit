@@ -82,8 +82,8 @@ private:
 
 // The file the icon theme (its parents, hicolor, the dash fallbacks, then
 // /usr/share/pixmaps) gives for the name at a logical size and scale, as
-// ThemeIcon draws it; empty when nothing has it. Needs no view or window;
-// cached.
+// ThemeIcon draws it; empty when nothing has it. Needs no view or window, on
+// any thread; cached.
 std::string themeIconPath(const std::string& name, int size = 16, double scale = 1);
 
 // Makes the theme icons a ThemeIcon of the size draws at the scale ahead of

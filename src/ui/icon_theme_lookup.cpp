@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <unordered_map>
@@ -28,6 +29,10 @@ static constexpr const char* kPlateName = "cutefish-application-plate";
 // rectangles, the slots, where the weekday and the day go. The index does not
 // list that directory, so no other icon loader sees it.
 static constexpr const char* kDatedSuffix = "@dated";
+
+// Held over every use of the loader's themes and paths: themeIconPath() is
+// called on any thread.
+static std::mutex lookupMutex;
 
 // Where icon themes live, first match first.
 static std::vector<std::string> iconBases()
@@ -272,15 +277,14 @@ static bool matchesSize(char type, int size, int minimum, int maximum, int thres
 // giving every file it has of it, pictures before drawings; an exact size
 // first, else the closest. Foreign is set for an application icon that only
 // a parent or hicolor has.
-std::string IconLoader::lookup(const std::string& name, const std::string& requested, int size, int scale,
-                               bool* foreign)
+std::string IconLoader::lookup(const std::string& current, const std::string& name, const std::string& requested,
+                               int size, int scale, bool* foreign)
 {
     struct Entry
     {
         const Directory* directory;
         std::string path;
     };
-    const std::string& current = Theme::current().iconTheme;
     std::string found;
     const bool shortened = name.size() < requested.size();
     std::vector<std::string> visited;
@@ -363,6 +367,7 @@ std::string IconLoader::lookup(const std::string& name, const std::string& reque
 
 void IconLoader::reload()
 {
+    const std::lock_guard lock(lookupMutex);
     m_themes.clear();
     m_paths.clear();
     for (auto it = m_images.begin(); it != m_images.end();) {
@@ -399,8 +404,9 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
         return {std::filesystem::is_regular_file(name) ? name : std::string(), {}, {}};
 
     const int iconScale = int(std::ceil(scale));
-    const std::string key = name + "@" + std::to_string(size) + "x" + std::to_string(iconScale) + "/"
-            + Theme::current().iconTheme;
+    const std::string current = Theme::currentIconTheme();
+    const std::string key = name + "@" + std::to_string(size) + "x" + std::to_string(iconScale) + "/" + current;
+    const std::lock_guard lock(lookupMutex);
     const auto it = m_paths.find(key);
     if (it != m_paths.end())
         return it->second;
@@ -410,7 +416,7 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
     std::string path;
     bool foreign = false;
     for (std::string candidate = name; !candidate.empty();) {
-        path = lookup(candidate, name, size, iconScale, &foreign);
+        path = lookup(current, candidate, name, size, iconScale, &foreign);
         if (!path.empty())
             break;
         const size_t dash = candidate.rfind('-');
@@ -435,7 +441,7 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
     }
     Resolved resolved{path, {}, {}};
     if (foreign && !name.ends_with("-symbolic"))
-        resolved.plate = lookup(kPlateName, kPlateName, 64, 1, nullptr);
+        resolved.plate = lookup(current, kPlateName, kPlateName, 64, 1, nullptr);
     else if (!foreign)
         resolved.dated = datedTemplate(path);
     m_paths.emplace(key, resolved);

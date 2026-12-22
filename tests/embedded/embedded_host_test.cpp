@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <chrono>
 #include <filesystem>
@@ -13,6 +14,7 @@
 #include <poll.h>
 #include <unistd.h>
 #include <string>
+#include <thread>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -35,6 +37,7 @@
 #include "ui/styled_label.h"
 #include "ui/text_area.h"
 #include "ui/text_field.h"
+#include "ui/theme.h"
 #include "ui/view.h"
 
 using namespace cutefish::ui;
@@ -916,6 +919,56 @@ TEST(EmbeddedHostTest, ThemeIconMissesKeepTheIconCache)
     // Not the cached answer: another size.
     EXPECT_NE(themeIconPath("utilities-terminal", 23, 2).find("/apps@2x/scalable/"), std::string::npos);
     EXPECT_NE(themeIconPath("utilities-terminal", 24, 1.5).find("/apps@2x/scalable/"), std::string::npos);
+}
+
+// A program embedding the toolkit asks for icons on its worker threads while
+// the themes are still being read.
+TEST(EmbeddedHostTest, ThemeIconPathsAreFoundOnAnyThread)
+{
+    const std::string expected = themeIconPath("folder", 48);
+    if (expected.empty())
+        GTEST_SKIP() << "no folder in the theme";
+    std::atomic<int> wrong = 0;
+    for (int round = 0; round < 40; ++round) {
+        reloadThemeIcons();
+        std::vector<std::thread> threads;
+        for (int i = 0; i < 4; ++i) {
+            threads.emplace_back([&expected, &wrong, i] {
+                for (int name = 0; name < 20; ++name)
+                    themeIconPath("no-such-icon" + std::to_string(i * 100 + name), 48);
+                if (themeIconPath("folder", 48) != expected)
+                    ++wrong;
+            });
+        }
+        for (std::thread& thread : threads)
+            thread.join();
+    }
+    EXPECT_EQ(wrong, 0);
+}
+
+TEST(EmbeddedHostTest, ThemeIconPathsAreFoundWhileTheThemeChanges)
+{
+    const Theme before = Theme::current();
+    Theme theme = before;
+    std::atomic<bool> stop = false;
+    std::vector<std::thread> threads;
+    for (int i = 0; i < 4; ++i) {
+        threads.emplace_back([&stop] {
+            while (!stop)
+                themeIconPath("folder", 48);
+        });
+    }
+    for (int round = 0; round < 300; ++round) {
+        theme.iconTheme = "no-such-theme-" + std::string(size_t(round % 7) * 40, 'x');
+        Theme::setCurrent(theme);
+    }
+    Theme::setCurrent(before);
+    const std::string expected = themeIconPath("folder", 48);
+    stop = true;
+    for (std::thread& thread : threads)
+        thread.join();
+    reloadThemeIcons();
+    EXPECT_EQ(themeIconPath("folder", 48), expected);
 }
 
 TEST(EmbeddedHostTest, ThemeIconsTakeAnAbsoluteFile)

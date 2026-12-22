@@ -6,10 +6,13 @@
 #include "ui/application.h"
 #include "ui/text_context.h"
 
+#include <mutex>
+
 namespace cutefish::ui {
 
 static Theme s_current = Theme::light();
 static uint64_t s_generation = 0;
+static std::mutex s_iconThemeMutex;
 
 Theme Theme::light()
 {
@@ -44,10 +47,19 @@ const Theme& Theme::current()
     return s_current;
 }
 
+std::string Theme::currentIconTheme()
+{
+    const std::lock_guard lock(s_iconThemeMutex);
+    return s_current.iconTheme;
+}
+
 void Theme::setCurrent(const Theme& theme)
 {
     const bool fontChanged = theme.fontFamily != s_current.fontFamily;
-    s_current = theme;
+    {
+        const std::lock_guard lock(s_iconThemeMutex);
+        s_current = theme;
+    }
     if (Application* application = Application::instance(); application && fontChanged)
         application->fontsChanged();
     ++s_generation;
