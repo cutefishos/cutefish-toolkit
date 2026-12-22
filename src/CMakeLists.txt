@@ -195,6 +195,7 @@ add_library(cutefish-toolkit SHARED
     ui/icon.cpp
     ui/icon_image.cpp
     ui/icon_loader.cpp
+    ui/icon_theme_lookup.cpp
     ui/image.cpp
     ui/gif_decoder.cpp
     ui/image_decoder.cpp
