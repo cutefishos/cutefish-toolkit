@@ -14,14 +14,15 @@ namespace cutefish::base::paths {
 
 std::string home()
 {
-    static const std::string directory = [] {
+    // Never destroyed: work on the shared pool still reads it while exit() runs.
+    static const std::string& directory = *new std::string([] {
         passwd entry{};
         passwd* result = nullptr;
         char buffer[4096];
         if (getpwuid_r(getuid(), &entry, buffer, sizeof(buffer), &result) == 0 && result && result->pw_dir)
             return std::string(result->pw_dir);
         return std::string("/");
-    }();
+    }());
     return directory;
 }
 

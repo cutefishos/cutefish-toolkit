@@ -4,10 +4,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <optional>
+#include <thread>
 #include <unistd.h>
 
 #include "base/application_registry.h"
@@ -17,6 +19,7 @@
 #include "base/mime_apps.h"
 #include "base/mime_database.h"
 #include "base/paths.h"
+#include "base/thread_pool.h"
 #include "base/timer.h"
 
 using namespace cutefish::base;
@@ -56,6 +59,29 @@ TEST(MimeDatabaseTest, ResolvesAliasesAndParents)
     EXPECT_TRUE(mime::parents("application/octet-stream").empty());
     // A link scheme nothing handles is no file for a byte editor to open.
     EXPECT_TRUE(mime::parents("x-scheme-handler/ssh").empty());
+}
+
+// A scan of the installed applications may still run while the process exits.
+TEST(MimeDatabaseDeathTest, WorkOnThePoolKeepsTheTablesAtExit)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(
+            {
+                static std::atomic<bool> started = false;
+                ThreadPool::global().post([] {
+                    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+                    do {
+                        if (mime::typeForFileName("picture.png") != "image/png"
+                            || mime::canonicalName("application/x-pdf") != "application/pdf")
+                            _exit(2);
+                        started = true;
+                    } while (std::chrono::steady_clock::now() < until);
+                });
+                while (!started)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                exit(0);
+            },
+            testing::ExitedWithCode(0), "");
 }
 
 TEST_F(MimeAppsTest, ListsLiveInTheConfigHome)

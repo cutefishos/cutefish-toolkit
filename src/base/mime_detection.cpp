@@ -228,7 +228,8 @@ static void readPairs(const std::string& path, std::unordered_map<std::string, s
 
 static const Detection& detection()
 {
-    static const Detection detection = [] {
+    // Never destroyed: work on the shared pool still reads it while exit() runs.
+    static const Detection& detection = *new Detection([] {
         Detection result;
         for (const std::string& directory : mimeDirectories()) {
             readGlobs(directory + "/globs2", result.globs);
@@ -237,7 +238,7 @@ static const Detection& detection()
             readPairs(directory + "/generic-icons", result.genericIcons);
         }
         return result;
-    }();
+    }());
     return detection;
 }
 

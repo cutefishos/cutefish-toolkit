@@ -37,7 +37,8 @@ struct UniformType
 // in the group.
 static const std::vector<UniformType>& uniformTypes()
 {
-    static const std::vector<UniformType> types = {
+    // Never destroyed: work on the shared pool still reads it while exit() runs.
+    static const std::vector<UniformType>& types = *new std::vector<UniformType>{
             {"public.text", {"text/plain"}},
             {"public.plain-text", {"text/plain"}},
             {"public.utf8-plain-text", {"text/plain"}},

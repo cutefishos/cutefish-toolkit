@@ -53,7 +53,8 @@ static std::vector<std::pair<std::string, std::string>> pairs(const std::string&
 
 static const Database& database()
 {
-    static const Database database = [] {
+    // Never destroyed: work on the shared pool still reads it while exit() runs.
+    static const Database& database = *new Database([] {
         Database result;
         // The user's types first, so they override the system's.
         std::vector<std::string> directories = {paths::dataHome() + "/mime"};
@@ -76,7 +77,7 @@ static const Database& database()
                 appendIfNew(result.parents[type], parent);
         }
         return result;
-    }();
+    }());
     return database;
 }
 
