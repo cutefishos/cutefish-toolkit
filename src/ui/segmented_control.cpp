@@ -28,7 +28,7 @@ static constexpr double kSegmentedPadding = 2;
 static constexpr double kPlateInset = 2;
 static constexpr std::chrono::milliseconds kPressDelay{50};
 // The plate's spring: the period it would swing at undamped, in seconds.
-static constexpr double kGlideResponse = 0.3;
+static constexpr double kGlideResponse = 0.15;
 // How much wider the plate grows at the top speed of a glide of a button, and
 // at any faster.
 static constexpr double kStretch = 0.08;
