@@ -82,6 +82,10 @@ public:
     // that run on a private one; it follows no appearance or language there.
     // Set before the application is made.
     static void setHeadlessSessionBus(bool enabled);
+    // The GPU driver loads with the first window instead of the application,
+    // for a process that waits in the background and seldom shows one. Set
+    // before the application is made.
+    static void setDeferredGpu(bool enabled);
 
     const std::vector<std::string>& arguments() const { return m_arguments; }
     Platform platform() const { return m_platform; }
@@ -105,7 +109,7 @@ public:
     bool isConnectionLost() const;
     // Wayland only.
     wayland::Connection& connection() const { return *m_connection; }
-    gpu::EglContext& gpu() const { return *m_gpu; }
+    gpu::EglContext& gpu() const;
     // Waits for the fonts the first time, which load on a thread of their
     // own while the application starts.
     TextContext& text() const;
@@ -187,7 +191,7 @@ private:
     std::unique_ptr<base::EventLoop> m_ownedLoop;
     base::EventLoop* m_loop = nullptr;
     std::unique_ptr<wayland::Connection> m_connection;
-    std::unique_ptr<gpu::EglContext> m_gpu;
+    mutable std::unique_ptr<gpu::EglContext> m_gpu;
     mutable std::unique_ptr<TextContext> m_text;
     mutable std::thread m_textLoader;
     mutable bool m_fontsChangedWhileLoading = false;

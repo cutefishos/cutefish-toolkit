@@ -31,6 +31,7 @@ static Application* s_instance = nullptr;
 static bool s_wholeScaleRendering = false;
 static bool s_outputScaleComposition = false;
 static bool s_headlessSessionBus = false;
+static bool s_deferredGpu = false;
 
 Application::Application(int argc, char** argv, Platform platform)
     : m_arguments(argv, argv + argc)
@@ -74,7 +75,8 @@ Application::Application(int argc, char** argv, Platform platform)
         m_connection = wayland::Connection::open(*m_loop);
         if (!m_connection)
             std::exit(1);
-        m_gpu = gpu::EglContext::createInBackground(m_connection->display());
+        if (!s_deferredGpu)
+            m_gpu = gpu::EglContext::createInBackground(m_connection->display());
         m_connection->onOutputsChanged = [this] {
             screensChanged();
         };
@@ -134,6 +136,11 @@ void Application::setHeadlessSessionBus(bool enabled)
     s_headlessSessionBus = enabled;
 }
 
+void Application::setDeferredGpu(bool enabled)
+{
+    s_deferredGpu = enabled;
+}
+
 void Application::setOutputScaleComposition(bool enabled)
 {
     s_outputScaleComposition = enabled;
@@ -142,6 +149,13 @@ void Application::setOutputScaleComposition(bool enabled)
 bool Application::outputScaleComposition()
 {
     return s_outputScaleComposition;
+}
+
+gpu::EglContext& Application::gpu() const
+{
+    if (!m_gpu)
+        m_gpu = gpu::EglContext::createInBackground(m_connection->display());
+    return *m_gpu;
 }
 
 TextContext& Application::text() const
