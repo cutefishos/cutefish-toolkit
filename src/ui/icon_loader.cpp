@@ -4,6 +4,7 @@
 #include "ui/icon_loader.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <climits>
 #include <cmath>
@@ -27,11 +28,15 @@
 #include "include/codec/SkJpegDecoder.h"
 #include "include/codec/SkPngDecoder.h"
 #include "include/core/SkBitmap.h"
+#include "include/core/SkBlurTypes.h"
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColorFilter.h"
 #include "include/core/SkData.h"
+#include "include/core/SkMaskFilter.h"
 #include "include/core/SkMatrix.h"
 #include "include/core/SkPaint.h"
+#include "include/core/SkPath.h"
+#include "include/core/SkPathBuilder.h"
 #include "include/core/SkStream.h"
 #include "include/core/SkSurface.h"
 #include "modules/skresources/include/SkResources.h"
@@ -57,16 +62,25 @@ static constexpr size_t kCacheLimit = 512;
 // icon theme's plates are 56 of 64. The picture grows by the ratio, around its
 // centre, so both plates come out alike.
 static constexpr double kIcnsScale = (56.0 / 64) / (824.0 / 1024);
-// The icon theme's plate, drawn under applications' own icons from outside
-// the theme; their visible part gets as wide as the theme's logos on it.
-static constexpr double kPlateContent = 44.0 / 64;
+// The icon theme's plate extent (56 of 64, keeping Cutefish's native icon
+// sizing and outer margin). Every application icon is clipped to this same
+// continuous superellipse silhouette.
 static constexpr double kPlateExtent = 56.0 / 64;
-// A solid part this square, solid along all four sides outside its corners,
-// is a plate of the icon's own, drawn as large as the theme's plate instead of
-// on it; round and shaped logos leave at least 6% of that area clear.
-static constexpr double kOwnPlateAspect = 1.02;
-static constexpr double kOwnPlateCorner = 0.25;
-static constexpr double kOwnPlateFill = 0.99;
+// Superellipse exponent matching cutefish-application-plate.svg (max err 0.12px).
+static constexpr double kSuperellipseExponent = 4.5;
+// Fitting factors relative to the stock 56/64 tile.
+static constexpr double kFullBleedScale = 1.02;
+static constexpr double kGlyphScale = 0.72;
+static constexpr double kSqrt2 = 1.4142135623730950488;
+// Drop shadow outside the normalized tile.
+static constexpr double kShadowOpacity = 0.22;
+static constexpr double kShadowBlur = 0.012;
+static constexpr double kShadowOffsetY = 0.01;
+// Sampled vertical gradient background rules for non-native app icons.
+static constexpr std::array<uint8_t, 3> kGradientFallbackColor = {22, 24, 6}; // #161806
+static constexpr int kNearColorDistanceSq = 64 * 64;
+static constexpr int kDistinctColorDistanceSq = 40 * 40;
+static constexpr double kDarkenFactor = 0.52;
 // Below this logical size, or this many device pixels, the weekday is too
 // small to read, and the day stands alone in a slot of its own.
 static constexpr int kDatedAloneSize = 32;
@@ -581,138 +595,425 @@ static sk_sp<SkData> iconFileData(const std::string& path, int pixels, bool* icn
     return SkData::MakeSubset(data.get(), size_t(png.data() - bytes.data()), png.size());
 }
 
-struct Ink
+static SkRect appTileRect(int size)
 {
-    SkIRect bounds;
-    // The pixels at half coverage or more, and their share of those bounds
-    // outside four corner squares of kOwnPlateCorner of the shorter side.
-    SkIRect solidBounds;
-    double sideFill = 0;
-    // solidBounds to the partial coverage of their edge pixels across the
-    // middle, where a plate's sides are straight.
-    SkRect edges;
-};
-
-// Where a straight edge crosses from the outside pixel to the first solid one.
-static double edgeAt(int first, uint8_t inner, uint8_t outer, int direction)
-{
-    const double covered = inner < 255 ? inner / 255.0 : 1 + outer / 255.0;
-    return direction > 0 ? first + 1 - covered : first + covered;
+    const double extent = size * kPlateExtent;
+    const double inset = (size - extent) / 2.0;
+    return SkRect::MakeXYWH(SkScalar(inset), SkScalar(inset), SkScalar(extent), SkScalar(extent));
 }
 
-// The pixels with at least kInkAlpha coverage; nothing for a blank picture.
-static std::optional<Ink> measureInk(const sk_sp<SkImage>& image)
+static SkPath superellipsePath(const SkRect& rect, double exponent)
 {
-    SkBitmap bitmap;
-    if (!bitmap.tryAllocPixels(SkImageInfo::MakeA8(image->width(), image->height()))
-        || !image->readPixels(bitmap.pixmap(), 0, 0))
+    if (rect.isEmpty())
+        return {};
+    constexpr int kSteps = 512;
+    constexpr double kTwoPi = 6.28318530717958647692;
+    const double power = 2.0 / std::max(2.0, exponent);
+    const double rx = rect.width() / 2.0;
+    const double ry = rect.height() / 2.0;
+    const double cx = rect.centerX();
+    const double cy = rect.centerY();
+    SkPathBuilder path;
+    for (int i = 0; i < kSteps; ++i) {
+        const double angle = kTwoPi * i / kSteps;
+        const double cosine = std::cos(angle);
+        const double sine = std::sin(angle);
+        const double x = cx + rx * (cosine >= 0 ? 1.0 : -1.0) * std::pow(std::abs(cosine), power);
+        const double y = cy + ry * (sine >= 0 ? 1.0 : -1.0) * std::pow(std::abs(sine), power);
+        if (i == 0)
+            path.moveTo(SkScalar(x), SkScalar(y));
+        else
+            path.lineTo(SkScalar(x), SkScalar(y));
+    }
+    path.close();
+    return path.detach();
+}
+
+static void drawTileShadow(SkCanvas* canvas, const SkPath& tilePath, int size)
+{
+    if (!canvas || tilePath.isEmpty())
+        return;
+    SkPaint shadow;
+    shadow.setAntiAlias(true);
+    shadow.setColor(SkColorSetARGB(uint8_t(std::lround(255.0 * kShadowOpacity)), 0, 0, 0));
+    shadow.setMaskFilter(
+        SkMaskFilter::MakeBlur(kNormal_SkBlurStyle, SkScalar(std::max(0.5, size * kShadowBlur))));
+    canvas->save();
+    canvas->translate(0, SkScalar(size * kShadowOffsetY));
+    canvas->drawPath(tilePath, shadow);
+    canvas->restore();
+}
+
+static bool readRgbaUnpremul(const sk_sp<SkImage>& image, SkBitmap& out)
+{
+    if (!image)
+        return false;
+    const SkImageInfo info = SkImageInfo::Make(image->width(), image->height(), kRGBA_8888_SkColorType,
+                                               kUnpremul_SkAlphaType);
+    return out.tryAllocPixels(info) && image->readPixels(out.pixmap(), 0, 0);
+}
+
+static sk_sp<SkImage> downsampleImage(const sk_sp<SkImage>& image, int maxSide)
+{
+    if (!image)
+        return nullptr;
+    const int w = image->width();
+    const int h = image->height();
+    if (w <= maxSide && h <= maxSide)
+        return image;
+    const double scale = double(maxSide) / std::max(w, h);
+    const int tw = std::max(1, int(std::lround(w * scale)));
+    const int th = std::max(1, int(std::lround(h * scale)));
+    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(tw, th));
+    if (!surface)
+        return image;
+    surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+    surface->getCanvas()->drawImageRect(image, SkRect::MakeIWH(tw, th),
+                                        SkSamplingOptions(SkFilterMode::kLinear));
+    return surface->makeImageSnapshot();
+}
+
+struct MeasuredIcon
+{
+    SkIRect alphaBounds = SkIRect::MakeEmpty();
+    SkIRect opaqueBounds = SkIRect::MakeEmpty();
+    bool fullSurface = false;
+    bool nearFullCircle = false;
+    double centroidX = 0.5;
+    double centroidY = 0.5;
+};
+
+static std::optional<MeasuredIcon> measureIcon(const SkBitmap& rgba)
+{
+    const int width = rgba.width();
+    const int height = rgba.height();
+    if (width <= 0 || height <= 0)
         return std::nullopt;
+
     int left = INT_MAX;
     int top = INT_MAX;
     int right = INT_MIN;
     int bottom = INT_MIN;
-    for (int y = 0; y < bitmap.height(); ++y) {
-        const uint8_t* row = bitmap.getAddr8(0, y);
-        for (int x = 0; x < bitmap.width(); ++x) {
-            if (row[x] < kInkAlpha)
+    int oLeft = INT_MAX;
+    int oTop = INT_MAX;
+    int oRight = INT_MIN;
+    int oBottom = INT_MIN;
+    for (int y = 0; y < height; ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(rgba.getAddr(0, y));
+        for (int x = 0; x < width; ++x) {
+            const uint8_t a = row[x * 4 + 3];
+            if (a < kInkAlpha)
                 continue;
             left = std::min(left, x);
             right = std::max(right, x + 1);
             top = std::min(top, y);
             bottom = std::max(bottom, y + 1);
+            if (a >= 128) {
+                oLeft = std::min(oLeft, x);
+                oRight = std::max(oRight, x + 1);
+                oTop = std::min(oTop, y);
+                oBottom = std::max(oBottom, y + 1);
+            }
         }
     }
     if (left == INT_MAX)
         return std::nullopt;
-    bool solid = false;
-    int solidLeft = INT_MAX;
-    int solidTop = INT_MAX;
-    int solidRight = INT_MIN;
-    int solidBottom = INT_MIN;
-    for (int y = top; y < bottom; ++y) {
-        const uint8_t* row = bitmap.getAddr8(0, y);
-        for (int x = left; x < right; ++x) {
-            if (row[x] < 128)
-                continue;
-            solid = true;
-            solidLeft = std::min(solidLeft, x);
-            solidRight = std::max(solidRight, x + 1);
-            solidTop = std::min(solidTop, y);
-            solidBottom = std::max(solidBottom, y + 1);
+
+    MeasuredIcon result;
+    result.alphaBounds = SkIRect::MakeLTRB(left, top, right, bottom);
+    result.opaqueBounds = oLeft == INT_MAX ? result.alphaBounds : SkIRect::MakeLTRB(oLeft, oTop, oRight, oBottom);
+
+    // Probe 24 points along each side (18%..82%) up to 35% inward for alpha >= 220.
+    const int minSide = std::min(width, height);
+    const int depth = std::max(1, int(minSide * 0.35));
+    std::array<std::vector<double>, 4> distances;
+    for (int side = 0; side < 4; ++side) {
+        const bool horizontal = (side == 0 || side == 2);
+        const int span = horizontal ? width : height;
+        for (int i = 0; i < 24; ++i) {
+            const int pos = int(std::lround((0.18 + 0.64 * i / 23.0) * (span - 1)));
+            for (int d = 0; d < depth; ++d) {
+                int x = 0;
+                int y = 0;
+                switch (side) {
+                case 0: x = pos; y = d; break;               // top
+                case 1: x = width - 1 - d; y = pos; break;   // right
+                case 2: x = pos; y = height - 1 - d; break;  // bottom
+                default: x = d; y = pos; break;              // left
+                }
+                const uint8_t* px = static_cast<const uint8_t*>(rgba.getAddr(x, y));
+                if (px[3] >= 220) {
+                    distances[side].push_back(double(d) / double(minSide));
+                    break;
+                }
+            }
         }
     }
-    Ink ink;
-    ink.bounds = SkIRect::MakeLTRB(left, top, right, bottom);
-    if (!solid)
-        return ink;
-    ink.solidBounds = SkIRect::MakeLTRB(solidLeft, solidTop, solidRight, solidBottom);
 
-    const int corner = int(std::lround(std::min(ink.solidBounds.width(), ink.solidBounds.height())
-                                       * kOwnPlateCorner));
-    size_t area = 0;
-    size_t filled = 0;
-    for (int y = solidTop; y < solidBottom; ++y) {
-        const bool cornerRow = y < solidTop + corner || y >= solidBottom - corner;
-        const uint8_t* row = bitmap.getAddr8(0, y);
-        for (int x = solidLeft; x < solidRight; ++x) {
-            if (cornerRow && (x < solidLeft + corner || x >= solidRight - corner))
+    bool enoughForFull = true;
+    bool closeToSides = true;
+    bool enoughForCircle = true;
+    bool curvedEnough = true;
+    bool circleRadiusOk = true;
+    double minMean = 1e9;
+    double maxMean = -1e9;
+    for (int side = 0; side < 4; ++side) {
+        const auto& samples = distances[side];
+        if (samples.size() < 18)
+            enoughForFull = false;
+        if (samples.size() < 22)
+            enoughForCircle = false;
+        if (samples.empty())
+            continue;
+        auto [mn, mx] = std::minmax_element(samples.begin(), samples.end());
+        double sum = 0;
+        for (double v : samples)
+            sum += v;
+        const double mean = sum / double(samples.size());
+        minMean = std::min(minMean, mean);
+        maxMean = std::max(maxMean, mean);
+        if (mean > 0.11)
+            closeToSides = false;
+        if (*mx - *mn < 0.05)
+            curvedEnough = false;
+        if (mean > 0.16)
+            circleRadiusOk = false;
+    }
+    result.fullSurface = enoughForFull && closeToSides;
+
+    const double bw = result.alphaBounds.width();
+    const double bh = result.alphaBounds.height();
+    const bool largeEnough = std::min(bw / width, bh / height) >= 0.78;
+    const bool nearlySquare = std::abs(bw - bh) / std::max(bw, bh) <= 0.12;
+    const bool centered = std::abs((left + right) / 2.0 - width / 2.0) / width <= 0.08
+            && std::abs((top + bottom) / 2.0 - height / 2.0) / height <= 0.08;
+    bool radialUniform = false;
+    if (largeEnough && nearlySquare && centered && enoughForCircle && curvedEnough
+        && circleRadiusOk && (maxMean - minMean) <= 0.06) {
+        // Verify true circular uniformity along 48 rays so irregular character
+        // silhouettes (like Aeri's ghost) are not zoomed and clipped as circles.
+        constexpr int kRays = 48;
+        constexpr double kTwoPi = 6.28318530717958647692;
+        const double cx = (left + right) / 2.0;
+        const double cy = (top + bottom) / 2.0;
+        const double rx = bw / 2.0;
+        const double ry = bh / 2.0;
+        std::array<double, kRays> radii{};
+        double minR = 1.0;
+        double sumR = 0.0;
+        for (int k = 0; k < kRays; ++k) {
+            const double angle = kTwoPi * k / kRays;
+            const double ca = std::cos(angle);
+            const double sa = std::sin(angle);
+            double hit = 0.0;
+            for (int step = 100; step > 0; --step) {
+                const double t = step / 100.0;
+                const int px = int(std::lround(cx + ca * rx * t));
+                const int py = int(std::lround(cy + sa * ry * t));
+                if (px >= 0 && px < width && py >= 0 && py < height) {
+                    const uint8_t* p = static_cast<const uint8_t*>(rgba.getAddr(px, py));
+                    if (p[3] >= 220) {
+                        hit = t;
+                        break;
+                    }
+                }
+            }
+            radii[size_t(k)] = hit;
+            minR = std::min(minR, hit);
+            sumR += hit;
+        }
+        const double meanR = sumR / kRays;
+        double varR = 0.0;
+        for (double r : radii)
+            varR += (r - meanR) * (r - meanR);
+        const double stdR = std::sqrt(varR / kRays);
+        radialUniform = (minR >= 0.90 && stdR <= 0.035);
+    }
+    result.nearFullCircle = radialUniform;
+
+    // Optical centroid inside alphaBounds (equivalent to resizing cropped alpha to 32x32).
+    double totalWeight = 0;
+    double sumX = 0;
+    double sumY = 0;
+    for (int y = result.alphaBounds.top(); y < result.alphaBounds.bottom(); ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(rgba.getAddr(0, y));
+        const double ny = (y - result.alphaBounds.top() + 0.5) / bh;
+        for (int x = result.alphaBounds.left(); x < result.alphaBounds.right(); ++x) {
+            const uint8_t a = row[x * 4 + 3];
+            if (a == 0)
                 continue;
-            ++area;
-            if (row[x] >= 128)
-                ++filled;
+            const double nx = (x - result.alphaBounds.left() + 0.5) / bw;
+            totalWeight += a;
+            sumX += nx * a;
+            sumY += ny * a;
         }
     }
-    ink.sideFill = area > 0 ? double(filled) / double(area) : 0;
-
-    const auto at = [&bitmap](int x, int y) -> uint8_t {
-        if (x < 0 || y < 0 || x >= bitmap.width() || y >= bitmap.height())
-            return 0;
-        return *bitmap.getAddr8(x, y);
-    };
-    const int middleX = (solidLeft + solidRight) / 2;
-    const int middleY = (solidTop + solidBottom) / 2;
-    ink.edges = SkRect::MakeLTRB(
-        SkScalar(edgeAt(solidLeft, at(solidLeft, middleY), at(solidLeft - 1, middleY), 1)),
-        SkScalar(edgeAt(solidTop, at(middleX, solidTop), at(middleX, solidTop - 1), 1)),
-        SkScalar(edgeAt(solidRight - 1, at(solidRight - 1, middleY), at(solidRight, middleY), -1)),
-        SkScalar(edgeAt(solidBottom - 1, at(middleX, solidBottom - 1), at(middleX, solidBottom), -1)));
-    return ink;
+    if (totalWeight > 0) {
+        result.centroidX = sumX / totalWeight;
+        result.centroidY = sumY / totalWeight;
+    }
+    return result;
 }
 
-// The theme's plate at a size, drawn once: every icon on it at that size
-// shares the drawing. Any thread.
-static sk_sp<SkImage> plateImage(const std::string& plate, int size)
+static double hsvSaturation(const std::array<uint8_t, 3>& rgb)
 {
-    static std::mutex mutex;
-    static std::unordered_map<std::string, sk_sp<SkImage>> plates;
-    const std::string key = plate + "@" + std::to_string(size);
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (const auto it = plates.find(key); it != plates.end())
-            return it->second;
+    const double r = rgb[0] / 255.0;
+    const double g = rgb[1] / 255.0;
+    const double b = rgb[2] / 255.0;
+    const double maxC = std::max({r, g, b});
+    const double minC = std::min({r, g, b});
+    return maxC <= 0.0 ? 0.0 : (maxC - minC) / maxC;
+}
+
+static double hsvValue(const std::array<uint8_t, 3>& rgb)
+{
+    return std::max({rgb[0], rgb[1], rgb[2]}) / 255.0;
+}
+
+static bool isWhitishColor(const std::array<uint8_t, 3>& rgb)
+{
+    return hsvSaturation(rgb) <= 0.3 && hsvValue(rgb) >= 0.9;
+}
+
+static int colorDistanceSq(const std::array<uint8_t, 3>& a, const std::array<uint8_t, 3>& b)
+{
+    const int dr = int(a[0]) - int(b[0]);
+    const int dg = int(a[1]) - int(b[1]);
+    const int db = int(a[2]) - int(b[2]);
+    return dr * dr + dg * dg + db * db;
+}
+
+static std::array<uint8_t, 3> darkenColor(const std::array<uint8_t, 3>& rgb)
+{
+    return {uint8_t(std::lround(rgb[0] * kDarkenFactor)),
+            uint8_t(std::lround(rgb[1] * kDarkenFactor)),
+            uint8_t(std::lround(rgb[2] * kDarkenFactor))};
+}
+
+static std::pair<std::array<uint8_t, 3>, std::array<uint8_t, 3>> sampledGradientStops(const sk_sp<SkImage>& picture)
+{
+    const sk_sp<SkImage> small = downsampleImage(picture, 96);
+    SkBitmap rgba;
+    if (!readRgbaUnpremul(small, rgba))
+        return {darkenColor(kGradientFallbackColor), darkenColor(kGradientFallbackColor)};
+
+    using Bucket = std::vector<std::array<uint8_t, 3>>;
+    std::unordered_map<uint32_t, Bucket> buckets;
+    for (int y = 0; y < rgba.height(); ++y) {
+        const uint8_t* row = static_cast<const uint8_t*>(rgba.getAddr(0, y));
+        for (int x = 0; x < rgba.width(); ++x) {
+            if (row[x * 4 + 3] < 200)
+                continue;
+            const std::array<uint8_t, 3> color = {row[x * 4], row[x * 4 + 1], row[x * 4 + 2]};
+            const uint32_t key = (uint32_t(color[0] / 16) << 16) | (uint32_t(color[1] / 16) << 8)
+                    | uint32_t(color[2] / 16);
+            buckets[key].push_back(color);
+        }
     }
-    sk_sp<SkData> data = SkData::MakeFromFileName(plate.c_str());
-    sk_sp<SkImage> image = data ? renderSvg(loadSvg(std::move(data)), size, nullptr) : nullptr;
-    if (!image)
+    if (buckets.empty())
+        return {darkenColor(kGradientFallbackColor), darkenColor(kGradientFallbackColor)};
+
+    std::vector<std::pair<size_t, std::array<uint8_t, 3>>> representatives;
+    representatives.reserve(buckets.size());
+    std::vector<uint8_t> channel;
+    for (auto& [key, colors] : buckets) {
+        (void)key;
+        std::array<uint8_t, 3> median{};
+        for (size_t c = 0; c < 3; ++c) {
+            channel.resize(colors.size());
+            for (size_t i = 0; i < colors.size(); ++i)
+                channel[i] = colors[i][c];
+            const size_t mid = channel.size() / 2;
+            std::nth_element(channel.begin(), channel.begin() + ptrdiff_t(mid), channel.end());
+            median[c] = channel[mid];
+        }
+        representatives.emplace_back(colors.size(), median);
+    }
+    std::sort(representatives.begin(), representatives.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first)
+            return a.first > b.first;
+        return a.second < b.second;
+    });
+
+    std::vector<std::array<uint8_t, 3>> chromatic;
+    for (const auto& [count, color] : representatives) {
+        (void)count;
+        if (hsvSaturation(color) >= 0.2)
+            chromatic.push_back(color);
+    }
+    std::vector<std::array<uint8_t, 3>> candidates;
+    if (!chromatic.empty()) {
+        candidates = std::move(chromatic);
+    } else {
+        candidates.reserve(representatives.size());
+        for (const auto& [count, color] : representatives) {
+            (void)count;
+            candidates.push_back(color);
+        }
+    }
+
+    const std::array<uint8_t, 3> first = candidates.front();
+    std::array<uint8_t, 3> second = first;
+    for (size_t i = 1; i < candidates.size(); ++i) {
+        if (colorDistanceSq(first, candidates[i]) >= kDistinctColorDistanceSq) {
+            second = candidates[i];
+            break;
+        }
+    }
+
+    const std::array<uint8_t, 3> top = isWhitishColor(first) ? kGradientFallbackColor : first;
+    std::array<uint8_t, 3> bottom = isWhitishColor(second) ? kGradientFallbackColor : second;
+    if (colorDistanceSq(top, bottom) < kNearColorDistanceSq)
+        bottom = kGradientFallbackColor;
+    return {darkenColor(top), darkenColor(bottom)};
+}
+
+static sk_sp<SkImage> gradientImage(const std::array<uint8_t, 3>& top, const std::array<uint8_t, 3>& bottom,
+                                    int height)
+{
+    height = std::max(1, height);
+    SkBitmap bitmap;
+    const SkImageInfo info = SkImageInfo::Make(1, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    if (!bitmap.tryAllocPixels(info))
         return nullptr;
-    std::lock_guard<std::mutex> lock(mutex);
-    if (plates.size() >= 32)
-        plates.clear();
-    plates.emplace(key, image);
-    return image;
+    for (int y = 0; y < height; ++y) {
+        const double blend = height > 1 ? double(y) / double(height - 1) : 0.0;
+        uint8_t* px = static_cast<uint8_t*>(bitmap.getAddr(0, y));
+        px[0] = uint8_t(std::lround(top[0] * (1.0 - blend) + bottom[0] * blend));
+        px[1] = uint8_t(std::lround(top[1] * (1.0 - blend) + bottom[1] * blend));
+        px[2] = uint8_t(std::lround(top[2] * (1.0 - blend) + bottom[2] * blend));
+        px[3] = 255;
+    }
+    bitmap.setImmutable();
+    return bitmap.asImage();
 }
 
-static bool hasOwnPlate(const Ink& ink)
+// Clips an already-rendered icon (e.g. a native Cutefish SVG or live Calendar)
+// to the canonical 56/64 superellipse mask so every app icon shares the exact
+// same outer silhouette and corner curvature.
+static sk_sp<SkImage> clipToAppShape(const sk_sp<SkImage>& image, int size, bool withShadow)
 {
-    const int longer = std::max(ink.solidBounds.width(), ink.solidBounds.height());
-    const int shorter = std::min(ink.solidBounds.width(), ink.solidBounds.height());
-    return shorter > 0 && longer <= shorter * kOwnPlateAspect && ink.sideFill >= kOwnPlateFill;
+    if (!image || size <= 0)
+        return image;
+    sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size, size));
+    if (!surface)
+        return image;
+    SkCanvas* canvas = surface->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
+    const SkPath tilePath = superellipsePath(appTileRect(size), kSuperellipseExponent);
+    if (withShadow)
+        drawTileShadow(canvas, tilePath, size);
+    canvas->save();
+    canvas->clipPath(tilePath, true);
+    canvas->drawImageRect(image, SkRect::MakeIWH(size, size), SkSamplingOptions(SkFilterMode::kLinear));
+    canvas->restore();
+    return surface->makeImageSnapshot();
 }
 
-// An application's own icon on the theme's plate, its visible part
-// kPlateContent of the size at the longer side and centred; one with a plate
-// of its own takes the theme plate's place and size instead.
-static sk_sp<SkImage> renderOnPlate(const std::string& plate, sk_sp<SkData> data, bool svg, int size)
+// Normalizes a non-native application icon onto the stock 56/64 tile using the
+// canonical superellipse mask, soft drop shadow, sampled dark vertical
+// gradient, and full-bleed / near-full-circle / centroid-centered glyph rules.
+static sk_sp<SkImage> renderNormalizedAppIcon(sk_sp<SkData> data, bool svg, int size)
 {
     sk_sp<SkSVGDOM> drawing;
     sk_sp<SkImage> picture;
@@ -730,33 +1031,52 @@ static sk_sp<SkImage> renderOnPlate(const std::string& plate, sk_sp<SkData> data
         return nullptr;
     SkCanvas* canvas = surface->getCanvas();
     canvas->clear(SK_ColorTRANSPARENT);
-    const std::optional<Ink> measured = measureInk(picture);
-    const bool ownPlate = measured && hasOwnPlate(*measured);
-    if (!ownPlate) {
-        const sk_sp<SkImage> base = plateImage(plate, size);
-        if (!base)
-            return nullptr;
-        canvas->drawImage(base, 0, 0);
-    }
-    if (!measured)
-        return surface->makeImageSnapshot();
 
-    // An own plate's soft edge and shadow stay outside the theme plate's size.
-    const SkRect ink = ownPlate ? measured->edges : SkRect::Make(measured->bounds);
-    const double extent = ownPlate ? kPlateExtent : kPlateContent;
-    const double factor = size * extent / std::max(ink.width(), ink.height());
-    const double centre = size / 2.0;
+    const SkRect tileRect = appTileRect(size);
+    const SkPath tilePath = superellipsePath(tileRect, kSuperellipseExponent);
+    drawTileShadow(canvas, tilePath, size);
+
+    const auto [topColor, bottomColor] = sampledGradientStops(picture);
+    const sk_sp<SkImage> background = gradientImage(topColor, bottomColor, std::max(1, int(std::ceil(tileRect.height()))));
+
+    canvas->save();
+    canvas->clipPath(tilePath, true);
+    if (background)
+        canvas->drawImageRect(background, tileRect, SkSamplingOptions(SkFilterMode::kLinear));
+
+    SkBitmap rgba;
+    const std::optional<MeasuredIcon> measured = readRgbaUnpremul(picture, rgba) ? measureIcon(rgba) : std::nullopt;
+    if (!measured) {
+        canvas->restore();
+        return surface->makeImageSnapshot();
+    }
+
+    const SkRect ink = SkRect::Make(measured->fullSurface ? measured->opaqueBounds : measured->alphaBounds);
+    const double scaleFactor = measured->nearFullCircle ? kFullBleedScale * kSqrt2
+                             : measured->fullSurface    ? kFullBleedScale
+                                                        : kGlyphScale;
+    const double tileSize = tileRect.width();
+    const double factor = tileSize * scaleFactor / std::max(ink.width(), ink.height());
+    const double drawWidth = ink.width() * factor;
+    const double drawHeight = ink.height() * factor;
+
+    const double drawLeft = (measured->fullSurface || measured->nearFullCircle)
+            ? tileRect.centerX() - drawWidth / 2.0
+            : tileRect.centerX() - drawWidth * measured->centroidX;
+    const double drawTop = (measured->fullSurface || measured->nearFullCircle)
+            ? tileRect.centerY() - drawHeight / 2.0
+            : tileRect.centerY() - drawHeight * measured->centroidY;
+
     if (drawing) {
-        // Drawn again at the size that gives the visible part its extent, so
-        // its edges stay sharp.
+        // Re-render vector artwork at the exact scaled size so edges stay sharp.
         const double drawn = kInkSize * factor;
-        canvas->translate(SkScalar(centre - (ink.left() + ink.width() / 2.0) * factor),
-                          SkScalar(centre - (ink.top() + ink.height() / 2.0) * factor));
+        canvas->translate(SkScalar(drawLeft - ink.left() * factor),
+                          SkScalar(drawTop - ink.top() * factor));
         drawing->setContainerSize(SkSize::Make(SkScalar(drawn), SkScalar(drawn)));
         drawing->render(canvas);
     } else {
         // The cubic filter reads 4 x 4 pixels, too few for a picture several
-        // times larger: it is halved first, each pixel the mean of four.
+        // times larger: halve first so each pixel is the mean of four.
         SkRect source = ink;
         double remaining = factor;
         while (remaining < 0.5) {
@@ -775,16 +1095,15 @@ static sk_sp<SkImage> renderOnPlate(const std::string& plate, sk_sp<SkData> data
             remaining *= double(picture->width()) / width;
             picture = half->makeImageSnapshot();
         }
-        const SkRect target = SkRect::MakeXYWH(SkScalar(centre - ink.width() * factor / 2),
-                                               SkScalar(centre - ink.height() * factor / 2),
-                                               SkScalar(ink.width() * factor), SkScalar(ink.height() * factor));
+        const SkRect target = SkRect::MakeXYWH(SkScalar(drawLeft), SkScalar(drawTop),
+                                               SkScalar(drawWidth), SkScalar(drawHeight));
         const SkSamplingOptions sampling = remaining < 1 ? SkSamplingOptions(SkCubicResampler::Mitchell())
                                                          : SkSamplingOptions(SkFilterMode::kLinear);
-        // Antialiased, or the target's edges snap to whole pixels.
         SkPaint paint;
         paint.setAntiAlias(true);
         canvas->drawImageRect(picture, source, target, sampling, &paint, SkCanvas::kStrict_SrcRectConstraint);
     }
+    canvas->restore();
     return surface->makeImageSnapshot();
 }
 
@@ -814,7 +1133,7 @@ static sk_sp<SkImage> renderDated(const std::string& path, int size, bool alone,
     const SkMatrix fit = SkMatrix::RectToRect(*viewBox, SkRect::MakeWH(SkScalar(size), SkScalar(size)),
                                               SkMatrix::kCenter_ScaleToFit);
     drawDate(canvas, application->text(), *slots, fit, alone, date);
-    return surface->makeImageSnapshot();
+    return clipToAppShape(surface->makeImageSnapshot(), size, true);
 }
 
 // The clock the date's timer runs on: std::time reads a coarser one, which
@@ -892,16 +1211,19 @@ void IconLoader::armDateTimer()
     timerfd_settime(m_dateFd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &spec, nullptr);
 }
 
-sk_sp<SkImage> IconLoader::rasterise(const std::string& path, int size, const Color* tint, const std::string& plate)
+sk_sp<SkImage> IconLoader::rasterise(const std::string& path, int size, const Color* tint, const std::string& plate,
+                                      bool clipAppShape, bool normalizeAppIcon)
 {
     bool icns = false;
     sk_sp<SkData> data = iconFileData(path, size, &icns);
     if (!data)
         return nullptr;
-    if (!plate.empty() && !icns && !tint)
-        return renderOnPlate(plate, std::move(data), path.ends_with(".svg"), size);
-    if (path.ends_with(".svg"))
-        return renderSvg(loadSvg(std::move(data)), size, tint);
+    if ((normalizeAppIcon || !plate.empty()) && !icns && !tint)
+        return renderNormalizedAppIcon(std::move(data), path.ends_with(".svg"), size);
+    if (path.ends_with(".svg")) {
+        sk_sp<SkImage> rendered = renderSvg(loadSvg(std::move(data)), size, tint);
+        return (clipAppShape && !tint) ? clipToAppShape(rendered, size, true) : rendered;
+    }
 
     std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(std::move(data));
     if (!codec)
@@ -912,7 +1234,8 @@ sk_sp<SkImage> IconLoader::rasterise(const std::string& path, int size, const Co
     sk_sp<SkSurface> surface = SkSurfaces::Raster(SkImageInfo::MakeN32Premul(size, size));
     if (!surface)
         return nullptr;
-    surface->getCanvas()->clear(SK_ColorTRANSPARENT);
+    SkCanvas* canvas = surface->getCanvas();
+    canvas->clear(SK_ColorTRANSPARENT);
     const SkScalar extent = SkScalar(icns ? size * kIcnsScale : size);
     // A larger picture is scaled down smoothly; a smaller
     // one stays as it is and the item stretches it, sampled linearly.
@@ -920,8 +1243,16 @@ sk_sp<SkImage> IconLoader::rasterise(const std::string& path, int size, const Co
     const SkSamplingOptions sampling = larger ? SkSamplingOptions(SkCubicResampler::Mitchell())
                                               : SkSamplingOptions(SkFilterMode::kLinear);
     const SkScalar inset = (SkScalar(size) - extent) / 2;
-    surface->getCanvas()->drawImageRect(decoded, SkRect::MakeXYWH(inset, inset, extent, extent), sampling);
-    return surface->makeImageSnapshot();
+    if (icns && !tint) {
+        canvas->save();
+        canvas->clipPath(superellipsePath(appTileRect(size), kSuperellipseExponent), true);
+        canvas->drawImageRect(decoded, SkRect::MakeXYWH(inset, inset, extent, extent), sampling);
+        canvas->restore();
+        return surface->makeImageSnapshot();
+    }
+    canvas->drawImageRect(decoded, SkRect::MakeXYWH(inset, inset, extent, extent), sampling);
+    sk_sp<SkImage> resultImage = surface->makeImageSnapshot();
+    return (clipAppShape && !tint) ? clipToAppShape(resultImage, size, true) : resultImage;
 }
 
 void IconLoader::registerGlyph(const std::string& name, std::string svg)
@@ -980,8 +1311,8 @@ sk_sp<SkImage> IconLoader::pixmap(const std::string& name, int pixels)
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, pixels, pixels))
         return dated;
     sk_sp<SkImage> image;
-    if (path.ends_with(".svg") || !resolved.plate.empty()) {
-        image = rasterise(path, pixels, nullptr, resolved.plate);
+    if (path.ends_with(".svg") || !resolved.plate.empty() || resolved.appShape || resolved.normalize) {
+        image = rasterise(path, pixels, nullptr, resolved.plate, resolved.appShape, resolved.normalize);
     } else if (bool icns = false; sk_sp<SkData> data = iconFileData(path, pixels, &icns)) {
         // A larger picture is scaled down and a smaller one left as it is.
         if (std::unique_ptr<SkCodec> codec = SkCodec::MakeFromData(std::move(data))) {
@@ -1027,7 +1358,12 @@ sk_sp<SkImage> IconLoader::themeIcon(const std::string& name, int size, int icon
         return nullptr;
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, size, pixels))
         return dated;
-    sk_sp<SkImage> image = rasterise(fittedDrawing(resolved.path, pixels), pixels, nullptr, resolved.plate);
+    const bool isAbsApp = name.starts_with('/') && size >= 32 && !name.ends_with("-symbolic")
+            && !name.ends_with(".icns");
+    const bool appShape = resolved.appShape || isAbsApp;
+    const bool normalize = resolved.normalize || isAbsApp;
+    sk_sp<SkImage> image = rasterise(fittedDrawing(resolved.path, pixels), pixels, nullptr, resolved.plate,
+                                     appShape, normalize);
     if (image)
         store(key, image);
     return image;
@@ -1042,6 +1378,8 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         std::string key;
         std::string path;
         std::string plate;
+        bool appShape = false;
+        bool normalize = false;
         sk_sp<SkImage> image;
     };
     auto pending = std::make_shared<std::vector<Pending>>();
@@ -1053,7 +1391,8 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         // A file named by its path may sit on a mount whose reads hang; the
         // pool finds out whether it is there.
         if (name.starts_with('/')) {
-            pending->push_back({key, name, {}, nullptr});
+            const bool isAppFile = size >= 32 && !name.ends_with("-symbolic") && !name.ends_with(".icns");
+            pending->push_back({key, name, {}, isAppFile, isAppFile, nullptr});
             continue;
         }
         Resolved resolved = resolve(name, size, scale);
@@ -1061,7 +1400,8 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         if (datedIcon(resolved, key, size, device))
             continue;
         if (!resolved.path.empty())
-            pending->push_back({key, std::move(resolved.path), std::move(resolved.plate), nullptr});
+            pending->push_back({key, std::move(resolved.path), std::move(resolved.plate), resolved.appShape,
+                                resolved.normalize, nullptr});
     }
     if (pending->empty()) {
         if (done)
@@ -1076,7 +1416,7 @@ void IconLoader::preloadThemeIcons(const std::vector<std::string>& names, int si
         base::ThreadPool::global()
             .run([pending, i, device] {
                      Pending& entry = (*pending)[i];
-                     entry.image = rasterise(entry.path, device, nullptr, entry.plate);
+                     entry.image = rasterise(entry.path, device, nullptr, entry.plate, entry.appShape, entry.normalize);
                  },
                  [this, pending, remaining, finished] {
                      if (--*remaining > 0)
@@ -1104,7 +1444,11 @@ sk_sp<SkImage> IconLoader::themeIcon(const std::string& name, int size, double s
         return nullptr;
     if (sk_sp<SkImage> dated = datedIcon(resolved, key, size, device))
         return dated;
-    sk_sp<SkImage> image = rasterise(resolved.path, device, nullptr, resolved.plate);
+    const bool isAbsApp = name.starts_with('/') && size >= 32 && !name.ends_with("-symbolic")
+            && !name.ends_with(".icns");
+    const bool appShape = resolved.appShape || isAbsApp;
+    const bool normalize = resolved.normalize || isAbsApp;
+    sk_sp<SkImage> image = rasterise(resolved.path, device, nullptr, resolved.plate, appShape, normalize);
     if (image)
         store(key, image);
     return image;
