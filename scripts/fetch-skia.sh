@@ -5,8 +5,8 @@
 set -Eeuo pipefail
 
 SKIA_URL=https://skia.googlesource.com/skia
-SKIA_BRANCH=chrome/m156
-SKIA_REVISION=ea1e651d7a105f5ca327dfd65d28957957279e2e
+SKIA_BRANCH=chrome/m159
+SKIA_REVISION=9512aca3e71f1f5b9d8148e3936b43e7213d3c91
 
 mkdir -p "$(dirname "$0")/../third_party"
 cd "$(dirname "$0")/../third_party"
