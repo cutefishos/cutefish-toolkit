@@ -276,23 +276,54 @@ static bool matchesSize(char type, int size, int minimum, int maximum, int thres
 // The theme lookup: the theme, its parents depth first, the first with the name
 // giving every file it has of it, pictures before drawings; an exact size
 // first, else the closest. Foreign is set for an application icon that only
-// a parent or hicolor has.
+// a parent or hicolor has. When a non-symbolic lookup at app sizes (>= 32)
+// only hits a non-Applications context (e.g. Cutefish/devices/22/kdeconnect)
+// in the current theme, prefer an Applications icon from a parent theme.
 std::string IconLoader::lookup(const std::string& current, const std::string& name, const std::string& requested,
-                               int size, int scale, bool* foreign)
+                               int size, int scale, bool* foreign, bool* isApp)
 {
     struct Entry
     {
         const Directory* directory;
         std::string path;
     };
-    std::string found;
     const bool shortened = name.size() < requested.size();
-    std::vector<std::string> visited;
-    std::vector<Entry> entries;
-    const auto search = [&](const auto& self, const std::string& themeName) -> void {
-        if (themeName.empty() || std::find(visited.begin(), visited.end(), themeName) != visited.end())
-            return;
-        visited.push_back(themeName);
+    const bool preferApps = !shortened && !name.ends_with("-symbolic") && size >= 32;
+
+    const auto pickBest = [&](const std::vector<Entry>& entries) -> const Entry* {
+        const bool wantSymbolic = name.ends_with("-symbolic");
+        const auto isSymbolic = [](const Entry& entry) {
+            return entry.directory->path.find("symbolic") != std::string::npos;
+        };
+        for (int pass = 0; pass < 2; ++pass) {
+            const bool allowSymbolic = wantSymbolic || pass == 1;
+            for (const Entry& entry : entries) {
+                if (!allowSymbolic && isSymbolic(entry))
+                    continue;
+                const Directory& d = *entry.directory;
+                if (matchesSize(d.type, d.size, d.minimum, d.maximum, d.threshold, d.scale, size, scale))
+                    return &entry;
+            }
+            const Entry* best = nullptr;
+            int bestDistance = INT_MAX;
+            for (const Entry& entry : entries) {
+                if (!allowSymbolic && isSymbolic(entry))
+                    continue;
+                const Directory& d = *entry.directory;
+                const int distance = sizeDistance(d.type, d.size, d.minimum, d.maximum, d.threshold, d.scale, size, scale);
+                if (distance < bestDistance) {
+                    bestDistance = distance;
+                    best = &entry;
+                }
+            }
+            if (best)
+                return best;
+        }
+        return nullptr;
+    };
+
+    const auto collect = [&](const std::string& themeName, bool appsOnly) -> std::vector<Entry> {
+        std::vector<Entry> entries;
         IconTheme& iconTheme = theme(themeName);
         for (size_t i = 0; i < iconTheme.bases.size(); ++i) {
             const std::string& root = iconTheme.bases[i];
@@ -304,7 +335,8 @@ std::string IconLoader::lookup(const std::string& current, const std::string& na
                 for (const GtkCache::Image& image : cached) {
                     const auto found = std::find_if(iconTheme.directories.begin(), iconTheme.directories.end(),
                                                     [&image](const Directory& d) { return d.path == image.directory; });
-                    if (found == iconTheme.directories.end() || (shortened && !found->generic))
+                    if (found == iconTheme.directories.end() || (shortened && !found->generic)
+                        || (appsOnly && !found->applications))
                         continue;
                     const std::string base = root + "/" + found->path + "/" + name;
                     if (image.png)
@@ -315,7 +347,7 @@ std::string IconLoader::lookup(const std::string& current, const std::string& na
                 continue;
             }
             for (const Directory& directory : iconTheme.directories) {
-                if (shortened && !directory.generic)
+                if ((shortened && !directory.generic) || (appsOnly && !directory.applications))
                     continue;
                 const std::string base = root + "/" + directory.path + "/" + name;
                 if (std::filesystem::exists(base + ".png"))
@@ -324,44 +356,60 @@ std::string IconLoader::lookup(const std::string& current, const std::string& na
                     entries.push_back({&directory, base + ".svg"});
             }
         }
-        if (!entries.empty()) {
+        return entries;
+    };
+
+    std::string found;
+    std::vector<Entry> entries;
+    std::vector<std::string> visited;
+    const auto search = [&](const auto& self, const std::string& themeName, bool appsOnly) -> void {
+        if (themeName.empty() || std::find(visited.begin(), visited.end(), themeName) != visited.end())
+            return;
+        visited.push_back(themeName);
+        std::vector<Entry> foundHere = collect(themeName, appsOnly);
+        if (!foundHere.empty()) {
             found = themeName;
+            entries = std::move(foundHere);
             return;
         }
+        IconTheme& iconTheme = theme(themeName);
         std::vector<std::string> parents = iconTheme.parents;
         if (themeName != "hicolor" && std::find(parents.begin(), parents.end(), "hicolor") == parents.end())
             parents.push_back("hicolor");
         for (const std::string& parent : parents) {
-            self(self, parent);
+            self(self, parent, appsOnly);
             if (!entries.empty())
                 return;
         }
     };
-    search(search, current);
 
-    const Entry* best = nullptr;
-    for (const Entry& entry : entries) {
-        const Directory& d = *entry.directory;
-        if (matchesSize(d.type, d.size, d.minimum, d.maximum, d.threshold, d.scale, size, scale)) {
-            best = &entry;
-            break;
+    search(search, current, false);
+    const Entry* best = pickBest(entries);
+
+    // Avoid letting a small device/status glyph in the active theme mask a
+    // proper Applications icon in an inherited theme (e.g. kdeconnect).
+    if (best && preferApps && !best->directory->applications && found == current) {
+        const std::string prevFound = std::move(found);
+        std::vector<Entry> prevEntries = std::move(entries);
+        found.clear();
+        entries.clear();
+        visited.clear();
+        search(search, current, true);
+        if (const Entry* appBest = pickBest(entries)) {
+            best = appBest;
+        } else {
+            found = prevFound;
+            entries = std::move(prevEntries);
+            best = pickBest(entries);
         }
     }
-    if (!best) {
-        int bestDistance = INT_MAX;
-        for (const Entry& entry : entries) {
-            const Directory& d = *entry.directory;
-            const int distance = sizeDistance(d.type, d.size, d.minimum, d.maximum, d.threshold, d.scale, size, scale);
-            if (distance < bestDistance) {
-                bestDistance = distance;
-                best = &entry;
-            }
-        }
-    }
+
     if (!best)
         return {};
     if (foreign)
         *foreign = found != current && best->directory->applications;
+    if (isApp)
+        *isApp = best->directory->applications;
     return best->path;
 }
 
@@ -415,8 +463,9 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
     // the icon base directories and /usr/share/pixmaps are checked.
     std::string path;
     bool foreign = false;
+    bool isApp = false;
     for (std::string candidate = name; !candidate.empty();) {
-        path = lookup(current, candidate, name, size, iconScale, &foreign);
+        path = lookup(current, candidate, name, size, iconScale, &foreign, &isApp);
         if (!path.empty())
             break;
         const size_t dash = candidate.rfind('-');
@@ -424,6 +473,7 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
     }
     if (path.empty()) {
         std::vector<std::string> fallbackDirs = iconBases();
+        fallbackDirs.push_back("/usr/local/share/pixmaps");
         fallbackDirs.push_back("/usr/share/pixmaps");
         std::error_code error;
         for (const std::string& directory : fallbackDirs) {
@@ -432,6 +482,7 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
                 if (std::filesystem::is_regular_file(candidate, error)) {
                     path = candidate;
                     foreign = true;
+                    isApp = true;
                     break;
                 }
             }
@@ -439,11 +490,16 @@ IconLoader::Resolved IconLoader::resolve(const std::string& name, int size, doub
                 break;
         }
     }
-    Resolved resolved{path, {}, {}};
-    if (foreign && !name.ends_with("-symbolic"))
+    Resolved resolved{path, {}, {}, false, false};
+    const bool symbolic = name.ends_with("-symbolic");
+    if (foreign && !symbolic) {
         resolved.plate = lookup(current, kPlateName, kPlateName, 64, 1, nullptr);
-    else if (!foreign)
+        resolved.appShape = true;
+        resolved.normalize = true;
+    } else if (!foreign) {
         resolved.dated = datedTemplate(path);
+        resolved.appShape = isApp && !symbolic;
+    }
     m_paths.emplace(key, resolved);
     return resolved;
 }
