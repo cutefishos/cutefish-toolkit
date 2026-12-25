@@ -505,10 +505,10 @@ TEST(MenuTest, PopupGlassFollowsTheTheme)
         const std::optional<GlassMaterial> glass = TestInput::backgroundGlass(*popup);
         ASSERT_TRUE(glass);
         EXPECT_EQ(*glass, popupGlass(false));
-        EXPECT_EQ(glass->blurSigma, 6);
-        EXPECT_EQ(glass->displacement, 20);
+        EXPECT_EQ(glass->blurSigma, 4);
+        EXPECT_EQ(glass->displacement, 36);
         EXPECT_EQ(glass->chroma, 0.03);
-        EXPECT_EQ(glass->saturation, 1.2);
+        EXPECT_EQ(glass->saturation, 2.0);
         EXPECT_EQ(glass->rim, 0);
         EXPECT_EQ(glass->tintRed, 1);
         EXPECT_EQ(glass->tintAlpha, 0.6);
