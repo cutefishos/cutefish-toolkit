@@ -3,10 +3,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/socket.h>
+#include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -119,4 +123,73 @@ TEST(ConnectionTest, LostConnectionEndsRun)
 
     compositor.reset();
     EXPECT_EQ(loop.run(), 1);
+}
+
+// libnvidia-egl-wayland reads the display on a thread of its own, polling it
+// with a one-second timeout. A stale epoll wakeup for the display descriptor
+// must not queue our read behind that thread's prepared read and wait for its
+// timeout to pass.
+TEST(ConnectionTest, ReadDoesNotWaitForAnotherDisplaysReader)
+{
+    auto compositor = std::make_unique<FakeCompositor>();
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor->clientFd);
+    ASSERT_TRUE(connection);
+
+    wl_display* display = connection->display();
+    const int displayFd = wl_display_get_fd(display);
+    wl_event_queue* queue = wl_display_create_queue(display);
+    int wakeFd[2];
+    ASSERT_EQ(pipe2(wakeFd, O_CLOEXEC | O_NONBLOCK), 0);
+    std::thread reader([&] {
+        while (true) {
+            wl_display_dispatch_queue_pending(display, queue);
+            while (wl_display_prepare_read_queue(display, queue) != 0)
+                wl_display_dispatch_queue_pending(display, queue);
+            pollfd fds[] = {{displayFd, POLLIN, 0}, {wakeFd[0], POLLIN, 0}};
+            const int ready = poll(fds, 2, 1000);
+            if (ready > 0 && (fds[1].revents & POLLIN)) {
+                wl_display_cancel_read(display);
+                break;
+            }
+            if (ready > 0 && (fds[0].revents & POLLIN)) {
+                if (wl_display_read_events(display) < 0)
+                    break;
+                wl_display_dispatch_queue_pending(display, queue);
+            } else {
+                wl_display_cancel_read(display);
+            }
+        }
+    });
+
+    double longestMs = 0;
+    bool failed = false;
+    for (int i = 0; i < 60 && !failed; ++i) {
+        std::atomic<bool> done{false};
+        const auto started = std::chrono::steady_clock::now();
+        connection->sync([&] { done = true; });
+        while (!done) {
+            pollfd ready {loop.fd(), POLLIN, 0};
+            poll(&ready, 1, 50);
+            loop.dispatch();
+            if (std::chrono::steady_clock::now() - started > std::chrono::seconds(2)) {
+                failed = true;
+                break;
+            }
+        }
+        const double elapsed =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        longestMs = std::max(longestMs, elapsed);
+        if (elapsed > 500)
+            failed = true;
+    }
+    const char wake = 1;
+    ASSERT_EQ(write(wakeFd[1], &wake, 1), 1);
+    reader.join();
+    close(wakeFd[0]);
+    close(wakeFd[1]);
+    wl_event_queue_destroy(queue);
+
+    ASSERT_FALSE(failed);
+    EXPECT_LT(longestMs, 500.0);
 }
