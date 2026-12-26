@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/mman.h>
 #include <time.h>
@@ -812,8 +813,10 @@ bool Connection::initialize()
     if (m_seat && m_textInputManager)
         m_textInput = std::make_unique<TextInput>(m_textInputManager, m_seat);
 
-    // Reads without blocking: a drawing thread waiting on a queue of its own
-    // may have read what woke the loop already.
+    // Reads without blocking: another thread may have read what woke the loop
+    // already, and with its own prepared read pending wl_display_read_events()
+    // waits for that read to finish (libnvidia-egl-wayland polls for up to a
+    // second).
     m_watch = m_loop.watch(wl_display_get_fd(m_display), EPOLLIN, [this](uint32_t) {
         // A failed display keeps its queued events, so preparing again
         // would never succeed.
@@ -822,6 +825,11 @@ bool Connection::initialize()
                 handleConnectionLost();
                 return;
             }
+        }
+        pollfd ready {wl_display_get_fd(m_display), POLLIN, 0};
+        if (::poll(&ready, 1, 0) <= 0) {
+            wl_display_cancel_read(m_display);
+            return;
         }
         if (wl_display_read_events(m_display) < 0 || wl_display_dispatch_pending(m_display) < 0)
             handleConnectionLost();
