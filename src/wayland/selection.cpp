@@ -126,6 +126,7 @@ void readFromPipe(base::EventLoop& loop, int fd, std::function<void(std::optiona
 Selection::Selection(Connection& connection, base::EventLoop& loop, ClipboardMode mode)
     : m_connection(connection)
     , m_loop(loop)
+    , m_fileTransfers(loop)
     , m_mode(mode)
 {
 }
@@ -149,6 +150,7 @@ void Selection::set(const MimeData& data)
         destroySource(m_source);
     m_source = nullptr;
     m_sourceData.clear();
+    m_sourceFiles.clear();
     if (data.isEmpty()) {
         setSource(nullptr);
         Clipboard::changed().emit(m_mode);
@@ -167,6 +169,10 @@ void Selection::set(const MimeData& data)
     types.reserve(m_sourceData.size());
     for (const auto& [type, bytes] : m_sourceData)
         types.push_back(type);
+    if (const std::string* uriList = data.data("text/uri-list"))
+        m_sourceFiles = transferableFiles(m_loop, *uriList);
+    if (!m_sourceFiles.empty())
+        types.insert(types.end(), std::begin(kFileTransferMimeTypes), std::end(kFileTransferMimeTypes));
     m_source = createSource(types);
     setSource(m_source);
     m_connection.flush();
@@ -257,6 +263,10 @@ void Selection::sourceSend(void* source, const char* mimeType, int fd)
             return;
         }
     }
+    if (!m_sourceFiles.empty() && isFileTransferType(mimeType)) {
+        m_fileTransfers.send(m_sourceFiles, fd);
+        return;
+    }
     close(fd);
 }
 
@@ -267,6 +277,7 @@ void Selection::sourceCancelled(void* source)
         return;
     m_source = nullptr;
     m_sourceData.clear();
+    m_sourceFiles.clear();
     // The selection event with the new owner's offer tells the change, now
     // or when the keyboard comes back.
 }

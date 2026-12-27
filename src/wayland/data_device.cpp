@@ -219,6 +219,10 @@ struct DataDeviceListeners
             const std::string mimeType = type;
             const bool offered = std::find(self->m_drag.mimeTypes.begin(), self->m_drag.mimeTypes.end(),
                                            mimeType) != self->m_drag.mimeTypes.end();
+            if (!self->m_dragFiles.empty() && isFileTransferType(mimeType)) {
+                self->m_fileTransfers.send(self->m_dragFiles, fd);
+                return;
+            }
             if (!offered || !self->m_drag.data) {
                 close(fd);
                 return;
@@ -373,8 +377,15 @@ bool DataDevice::startDrag(ShellSurface* origin, DragSource source, ShellSurface
     m_dropPerformed = false;
     m_dragSource = wl_data_device_manager_create_data_source(m_manager);
     wl_data_source_add_listener(m_dragSource, &DataDeviceListeners::source, this);
+    const bool transfers = std::erase_if(m_drag.mimeTypes, isFileTransferType) > 0;
     for (const std::string& type : m_drag.mimeTypes)
         wl_data_source_offer(m_dragSource, type.c_str());
+    if (transfers && m_drag.data)
+        m_dragFiles = transferableFiles(m_loop, m_drag.data("text/uri-list"));
+    if (!m_dragFiles.empty()) {
+        for (const char* type : kFileTransferMimeTypes)
+            wl_data_source_offer(m_dragSource, type);
+    }
     if (wl_proxy_get_version(reinterpret_cast<wl_proxy*>(m_dragSource)) >= 3)
         wl_data_source_set_actions(m_dragSource, m_drag.actions);
 
@@ -434,6 +445,7 @@ void DataDevice::endSource(DropAction action)
     }
     DragSource finished = std::move(m_drag);
     m_drag = DragSource();
+    m_dragFiles.clear();
     m_connection.flush();
     // A cancel after the release is a drop nothing took.
     if (finished.onEnded)

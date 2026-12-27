@@ -154,6 +154,7 @@ add_library(cutefish-toolkit SHARED
     gpu/program_cache.cpp
     wayland/connection.cpp
     wayland/data_device.cpp
+    wayland/file_transfer.cpp
     wayland/primary_selection.cpp
     wayland/selection.cpp
     wayland/keyboard.cpp
