@@ -10,10 +10,10 @@ namespace cutefish::ui {
 GlassMaterial popupGlass(bool darkMode)
 {
     GlassMaterial glass;
-    glass.blurSigma = 6;
-    glass.displacement = 20;
+    glass.blurSigma = 4;
+    glass.displacement = 36;
     glass.chroma = 0.03;
-    glass.saturation = 1.2;
+    glass.saturation = 2.0;
     // A white frost; the blur, not the tint, is what keeps text readable.
     if (darkMode) {
         glass.tintRed = 0.17;

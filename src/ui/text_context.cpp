@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <tuple>
 #include <fontconfig/fontconfig.h>
@@ -200,8 +201,10 @@ private:
 class FallbackCachingFontMgr final : public SkFontMgr
 {
 public:
-    explicit FallbackCachingFontMgr(sk_sp<SkFontMgr> fonts)
+    // The configuration is the one the manager reads, null for one of its own.
+    FallbackCachingFontMgr(sk_sp<SkFontMgr> fonts, FcConfig* config)
         : m_fonts(std::move(fonts))
+        , m_config(config ? FcConfigReference(config) : nullptr, &FcConfigDestroy)
     {
     }
 
@@ -308,8 +311,8 @@ protected:
         const auto found = m_fallbacks.find(key);
         if (found != m_fallbacks.end())
             return found->second;
-        sk_sp<SkTypeface> typeface = m_fonts->matchFamilyStyleCharacter(family, style, bcp47, bcp47Count,
-                                                                        character);
+        sk_sp<SkTypeface> typeface = fallbackFonts()->matchFamilyStyleCharacter(family, style, bcp47, bcp47Count,
+                                                                                character);
         if (m_fallbacks.size() >= kMaximumFallbacks)
             m_fallbacks.clear();
         m_fallbacks.emplace(std::move(key), typeface);
@@ -343,6 +346,34 @@ protected:
     }
 
 private:
+    using PatternPointer = std::unique_ptr<FcPattern, decltype(&FcPatternDestroy)>;
+
+    // Skia's manager reads the fonts at its first fallback and keeps pointers
+    // to them, so another takes over once the program's own fonts change. The
+    // patterns held keep the pointers valid until then.
+    const sk_sp<SkFontMgr>& fallbackFonts() const
+    {
+        if (!m_config)
+            return m_fonts;
+        const FcFontSet* fonts = FcConfigGetFonts(m_config.get(), FcSetApplication);
+        const size_t count = fonts ? size_t(fonts->nfont) : 0;
+        bool same = m_fallbackFonts && m_applicationFonts.size() == count;
+        for (size_t i = 0; same && i < count; ++i)
+            same = m_applicationFonts[i].get() == fonts->fonts[i];
+        if (same)
+            return m_fallbackFonts;
+
+        m_fallbackFonts = m_fallbackFonts
+                ? SkFontMgr_New_FontConfig(FcConfigReference(m_config.get()), SkFontScanner_Make_FreeType())
+                : m_fonts;
+        m_applicationFonts.clear();
+        for (size_t i = 0; i < count; ++i) {
+            FcPatternReference(fonts->fonts[i]);
+            m_applicationFonts.emplace_back(fonts->fonts[i], &FcPatternDestroy);
+        }
+        return m_fallbackFonts;
+    }
+
     using Key = std::tuple<std::string, int, int, int, std::string, SkUnichar>;
     using StyleKey = std::tuple<bool, std::string, int, int, int>;
 
@@ -431,6 +462,9 @@ private:
     }
 
     sk_sp<SkFontMgr> m_fonts;
+    std::unique_ptr<FcConfig, decltype(&FcConfigDestroy)> m_config;
+    mutable std::vector<PatternPointer> m_applicationFonts;
+    mutable sk_sp<SkFontMgr> m_fallbackFonts;
     mutable std::mutex m_mutex;
     mutable std::map<Key, sk_sp<SkTypeface>> m_fallbacks;
     mutable std::map<StyleKey, sk_sp<SkTypeface>> m_styles;
@@ -481,13 +515,13 @@ TextContext::TextContext(const std::string& ctypeLocale)
         FcConfigParseAndLoad(config, reinterpret_cast<const FcChar8*>(file.c_str()), FcTrue);
     if (config) {
         m_fontManager = sk_make_sp<FallbackCachingFontMgr>(
-            SkFontMgr_New_FontConfig(FcConfigReference(config), SkFontScanner_Make_FreeType()));
+            SkFontMgr_New_FontConfig(FcConfigReference(config), SkFontScanner_Make_FreeType()), config);
         FcConfigBuildFonts(config);
         FcConfigSetCurrent(config);
         FcConfigDestroy(config);
     } else {
         m_fontManager = sk_make_sp<FallbackCachingFontMgr>(
-            SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType()));
+            SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType()), nullptr);
     }
     m_fontCollection = sk_make_sp<skia::textlayout::FontCollection>();
     m_fontCollection->setDefaultFontManager(m_fontManager);

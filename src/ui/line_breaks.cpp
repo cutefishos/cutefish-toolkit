@@ -401,6 +401,7 @@ public:
     bool isEmojiModifier(SkUnichar c) override { return m_icu->isEmojiModifier(c); }
     bool isRegionalIndicator(SkUnichar c) override { return m_icu->isRegionalIndicator(c); }
     bool isIdeographic(SkUnichar c) override { return m_icu->isIdeographic(c); }
+    bool isDefaultIgnorable(SkUnichar c) override { return m_icu->isDefaultIgnorable(c); }
 
     std::unique_ptr<SkBidiIterator> makeBidiIterator(const uint16_t text[], int count,
                                                      SkBidiIterator::Direction direction) override

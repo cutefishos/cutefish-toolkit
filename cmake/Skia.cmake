@@ -20,8 +20,9 @@ set(SKIA_ARGS
     "cxx = \"${SKIA_CXX}\""
     # Classes derived from Skia types need its typeinfo.
     "extra_cflags_cc = [ \"-frtti\" ]"
-    # Skia passes AVX vectors between functions built for AVX on purpose.
-    "extra_cflags = [ \"-Wno-psabi\" ]"
+    # Skia passes AVX vectors between functions built for AVX on purpose. A
+    # failed flush loses its frame, not the context every window draws with.
+    "extra_cflags = [ \"-Wno-psabi\", \"-DSK_LEGACY_FLUSH_FAILURE\" ]"
     "skia_use_partition_alloc = false"
     "skia_use_gl = true"
     "skia_use_egl = true"

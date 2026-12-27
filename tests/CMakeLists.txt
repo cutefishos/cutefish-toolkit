@@ -120,6 +120,15 @@ add_executable(cutefish-toolkit-gl-interface-tests gpu/gl_interface_test.cpp)
 target_link_libraries(cutefish-toolkit-gl-interface-tests PRIVATE cutefish-toolkit skia GTest::gtest GTest::gtest_main)
 gtest_discover_tests(cutefish-toolkit-gl-interface-tests PROPERTIES FIXTURES_REQUIRED isolation)
 
+# The font manager, called with a Skia of the test's own, and a font
+# configuration of its own process.
+add_executable(cutefish-toolkit-font-fallback-tests text/font_fallback_test.cpp)
+target_link_libraries(cutefish-toolkit-font-fallback-tests PRIVATE cutefish-toolkit skia PkgConfig::Fontconfig
+    GTest::gtest GTest::gtest_main)
+target_compile_definitions(cutefish-toolkit-font-fallback-tests
+    PRIVATE CUTEFISH_TOOLKIT_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data")
+gtest_discover_tests(cutefish-toolkit-font-fallback-tests PROPERTIES FIXTURES_REQUIRED isolation)
+
 # A headless application on the test's session bus, in a process of its own.
 add_executable(cutefish-toolkit-headless-bus-tests headless_bus/headless_bus_test.cpp)
 target_link_libraries(cutefish-toolkit-headless-bus-tests PRIVATE cutefish-toolkit GTest::gtest)
