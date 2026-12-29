@@ -893,7 +893,16 @@ void Window::handlePointerLeave()
     m_pointerInside = false;
     pointerMoved(this, m_pointer, wasInside);
     hideToolTip();
-    m_pressed = nullptr;
+    const auto self = m_self;
+    if (View* view = m_pressed) {
+        m_pressed = nullptr;
+        PointerEvent event = pointerEvent(view);
+        event.button = m_pressedButton;
+        event.position = view->mapFromWindow({-1e9, -1e9});
+        view->pointerRelease(event);
+        if (!*self)
+            return;
+    }
     updateHoverChain();
     if (m_hovered) {
         View* hovered = m_hovered;
