@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ui/clipboard.h"
+#include "wayland/file_transfer.h"
 
 namespace cutefish::base {
 class EventLoop;
@@ -73,6 +74,7 @@ protected:
 
     Connection& m_connection;
     base::EventLoop& m_loop;
+    FileTransfers m_fileTransfers;
 
 private:
     ClipboardMode m_mode;
@@ -82,6 +84,8 @@ private:
     void* m_source = nullptr;
     // What the source sends, every alias of a type included.
     std::vector<std::pair<std::string, std::string>> m_sourceData;
+    // The source's files, offered through the portal too; empty when they are not.
+    std::vector<std::string> m_sourceFiles;
 };
 
 } // namespace cutefish::ui::wayland

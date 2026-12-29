@@ -8,11 +8,16 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <functional>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -26,8 +31,10 @@
 #include "viewporter-server-protocol.h"
 #include "xdg-shell-server-protocol.h"
 
+#include "base/dbus.h"
 #include "base/event_loop.h"
 #include "base/strings.h"
+#include "base/url.h"
 #include "ui/drag.h"
 #include "wayland/connection.h"
 #include "wayland/data_device.h"
@@ -114,6 +121,13 @@ public:
         return m_offerRequests;
     }
 
+    // The types the client's data sources offer.
+    std::vector<std::string> sourceTypes() const
+    {
+        std::lock_guard lock(m_mutex);
+        return m_sourceTypes;
+    }
+
     TextInputState surrounding() const
     {
         std::lock_guard lock(m_mutex);
@@ -166,6 +180,11 @@ private:
             else if (std::string_view(message->name) == "finish")
                 m_offerRequests.emplace_back(0, 0);
         }
+        if (wl_resource_instance_of(resource, &wl_data_source_interface, nullptr)
+            && std::string_view(message->name) == "offer") {
+            std::lock_guard lock(m_mutex);
+            m_sourceTypes.push_back(arguments[0].s);
+        }
         int index = 0;
         for (const char* c = message->signature; *c; ++c) {
             if (*c == '?' || (*c >= '0' && *c <= '9'))
@@ -201,6 +220,7 @@ private:
     TextInputState m_surrounding;
     std::vector<std::function<void(FakeCompositor&)>> m_tasks;
     std::vector<std::pair<uint32_t, uint32_t>> m_offerRequests;
+    std::vector<std::string> m_sourceTypes;
     std::vector<std::unique_ptr<Global>> m_globals;
     std::map<std::string, std::vector<wl_resource*>> m_resources;
 };
@@ -285,6 +305,112 @@ void enterWithOffer(FakeCompositor& compositor)
         wl_data_device_send_enter(device, 1, surface, wl_fixed_from_int(10), wl_fixed_from_int(10), offer);
     });
 }
+
+// The document portal's file transfers, as a sandboxed target uses them.
+class FakePortal
+{
+public:
+    explicit FakePortal(base::EventLoop& loop)
+        : m_bus(base::dbus::Connection::open(base::dbus::Connection::Bus::Session, &loop))
+        , m_object(m_bus.get(), "/org/freedesktop/portal/documents", "org.freedesktop.portal.FileTransfer")
+    {
+        m_object.addMethod("StartTransfer", [this](const base::dbus::VariantMap& options) {
+            writable = options.at("writable").get<bool>();
+            return std::string("key");
+        });
+        m_object.addMethod("AddFiles", [this](const std::string& key, const std::vector<base::dbus::UnixFd>& fds,
+                                              const base::dbus::VariantMap&) {
+            EXPECT_EQ(key, "key");
+            calls.push_back(fds.size());
+            for (const base::dbus::UnixFd& fd : fds)
+                files.push_back(std::filesystem::read_symlink("/proc/self/fd/" + std::to_string(fd.fd())));
+        });
+        m_object.publish();
+        ready = m_bus->requestName("org.freedesktop.portal.Documents");
+    }
+
+    bool ready = false;
+    std::optional<bool> writable;
+    std::vector<size_t> calls;
+    std::vector<std::string> files;
+
+private:
+    std::unique_ptr<base::dbus::Connection> m_bus;
+    base::dbus::Object m_object;
+};
+
+class FileTransferTest : public testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        std::string pattern = std::filesystem::temp_directory_path() / "file-transfer-XXXXXX";
+        ASSERT_TRUE(mkdtemp(pattern.data()));
+        directory = std::filesystem::canonical(pattern);
+        connection = wayland::Connection::openFd(loop, compositor.clientFd);
+        ASSERT_TRUE(connection);
+        ASSERT_TRUE(connection->dataDevice());
+        shell = std::make_unique<wayland::ShellSurface>(*connection, &target);
+        connection->flush();
+        settle(compositor, connection->display());
+    }
+
+    void TearDown() override { std::filesystem::remove_all(directory); }
+
+    std::vector<std::string> makeFiles(int count)
+    {
+        std::vector<std::string> paths;
+        for (int i = 0; i < count; ++i) {
+            paths.push_back(directory / ("a file " + std::to_string(i)));
+            std::ofstream(paths.back()) << i;
+        }
+        return paths;
+    }
+
+    static MimeData list(const std::vector<std::string>& paths)
+    {
+        std::vector<std::string> urls;
+        for (const std::string& path : paths)
+            urls.push_back(base::url::fromLocalFile(path));
+        MimeData data;
+        data.setUrls(urls);
+        return data;
+    }
+
+    // What the last source sends in the type.
+    std::string receive(const char* type)
+    {
+        int fds[2];
+        if (pipe2(fds, O_CLOEXEC) < 0)
+            return "no pipe";
+        compositor.post([type, fd = fds[1]](FakeCompositor& self) {
+            wl_data_source_send_send(self.last(wl_data_source_interface), type, fd);
+            close(fd);
+        });
+        settle(compositor, connection->display());
+        std::optional<std::string> received;
+        bool done = false;
+        wayland::readFromPipe(loop, fds[0], [&](std::optional<std::string> data) {
+            received = std::move(data);
+            done = true;
+        });
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!done && std::chrono::steady_clock::now() < end) {
+            loop.dispatch();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return done ? received.value_or("failed") : "timed out";
+    }
+
+    std::filesystem::path directory;
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection;
+    DragTarget target;
+    std::unique_ptr<wayland::ShellSurface> shell;
+};
+
+using Types = std::vector<std::string>;
 
 } // namespace
 
@@ -517,4 +643,104 @@ TEST(DataDeviceTest, DropFinishesAfterTheSourceClosesTheTransfer)
     EXPECT_EQ(received, data);
     using Requests = std::vector<std::pair<uint32_t, uint32_t>>;
     EXPECT_EQ(compositor.offerRequests(), (Requests{{CopyAction, CopyAction}, {0, 0}}));
+}
+
+// Files dragged out reach a target that cannot open their paths, more of
+// them than one message carries.
+TEST_F(FileTransferTest, DraggedFilesGoThroughThePortal)
+{
+    FakePortal portal(loop);
+    ASSERT_TRUE(portal.ready);
+    const std::vector<std::string> paths = makeFiles(20);
+    DragSource source;
+    source.mimeTypes = {"text/uri-list", "application/vnd.portal.filetransfer"};
+    source.data = [&](const std::string& type) { return *list(paths).data(type); };
+    ASSERT_TRUE(connection->dataDevice()->startDrag(shell.get(), std::move(source), nullptr, 1));
+    settle(compositor, connection->display());
+    EXPECT_EQ(compositor.sourceTypes(),
+              (Types{"text/uri-list", "application/vnd.portal.filetransfer", "application/vnd.portal.files"}));
+
+    EXPECT_EQ(receive("application/vnd.portal.filetransfer"), "key");
+    EXPECT_EQ(portal.calls, (std::vector<size_t>{16, 4}));
+    EXPECT_EQ(portal.files, paths);
+    EXPECT_EQ(portal.writable, true);
+    EXPECT_EQ(receive("text/uri-list"), *list(paths).data("text/uri-list"));
+}
+
+// A list may be costly to make, such as files written for the drop, so one
+// whose source did not ask for the portal is made only for a target.
+TEST_F(FileTransferTest, AListIsNotMadeBeforeATargetAsks)
+{
+    FakePortal portal(loop);
+    ASSERT_TRUE(portal.ready);
+    const std::vector<std::string> paths = makeFiles(1);
+    int made = 0;
+    DragSource source;
+    source.mimeTypes = {"text/uri-list"};
+    source.data = [&](const std::string& type) {
+        ++made;
+        return *list(paths).data(type);
+    };
+    ASSERT_TRUE(connection->dataDevice()->startDrag(shell.get(), std::move(source), nullptr, 1));
+    settle(compositor, connection->display());
+    EXPECT_EQ(made, 0);
+    EXPECT_EQ(compositor.sourceTypes(), Types{"text/uri-list"});
+    EXPECT_EQ(receive("text/uri-list"), *list(paths).data("text/uri-list"));
+    EXPECT_EQ(made, 1);
+}
+
+TEST_F(FileTransferTest, CopiedFilesGoThroughThePortal)
+{
+    FakePortal portal(loop);
+    ASSERT_TRUE(portal.ready);
+    std::vector<std::string> paths = makeFiles(3);
+    // The portal refuses what cannot be read; the rest still goes.
+    std::filesystem::permissions(paths.back(), std::filesystem::perms::none);
+    connection->dataDevice()->set(list(paths));
+    paths.pop_back();
+    settle(compositor, connection->display());
+    EXPECT_EQ(compositor.sourceTypes(),
+              (Types{"text/uri-list", "application/vnd.portal.filetransfer", "application/vnd.portal.files"}));
+    // The application's own view of the clipboard holds what it set.
+    EXPECT_EQ(connection->dataDevice()->mimeTypes(), Types{"text/uri-list"});
+    EXPECT_EQ(receive("application/vnd.portal.files"), "key");
+    EXPECT_EQ(portal.files, paths);
+
+    // A file gone since does not hold back the others.
+    std::filesystem::remove(paths.front());
+    portal.files.clear();
+    EXPECT_EQ(receive("application/vnd.portal.filetransfer"), "key");
+    EXPECT_EQ(portal.files, Types{paths.back()});
+    std::filesystem::remove(paths.back());
+    EXPECT_EQ(receive("application/vnd.portal.filetransfer"), "");
+}
+
+// A link or a remote file has no descriptor to pass, so only the list goes out.
+TEST_F(FileTransferTest, OtherUrlsAreNotOfferedThroughThePortal)
+{
+    FakePortal portal(loop);
+    ASSERT_TRUE(portal.ready);
+    MimeData data;
+    data.setUrls({base::url::fromLocalFile(makeFiles(1).front()), "sftp://host/file"});
+    connection->dataDevice()->set(data);
+    settle(compositor, connection->display());
+    EXPECT_EQ(compositor.sourceTypes(), Types{"text/uri-list"});
+}
+
+// The portal starts with the first transfer, so files copied before that can
+// still be pasted into a sandboxed application started later.
+TEST_F(FileTransferTest, APortalNotRunningYetIsOfferedWhenTheBusCanStartIt)
+{
+    base::dbus::Connection* bus = base::dbus::Connection::session(&loop);
+    ASSERT_TRUE(bus);
+    const Types names = bus->call(bus->newMethodCall("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                     "org.freedesktop.DBus", "ListActivatableNames"))
+                            .value<Types>()
+                            .value_or(Types());
+    Types expected{"text/uri-list"};
+    if (std::find(names.begin(), names.end(), "org.freedesktop.portal.Documents") != names.end())
+        expected.insert(expected.end(), {"application/vnd.portal.filetransfer", "application/vnd.portal.files"});
+    connection->dataDevice()->set(list(makeFiles(1)));
+    settle(compositor, connection->display());
+    EXPECT_EQ(compositor.sourceTypes(), expected);
 }

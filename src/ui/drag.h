@@ -54,6 +54,9 @@ constexpr DropAction takenDropAction(uint32_t answer, uint32_t picked)
 // made when a target asks for it, and the icon under the pointer.
 struct DragSource
 {
+    // "application/vnd.portal.filetransfer" beside "text/uri-list" lets
+    // sandboxed targets open the files too. The list is then asked for as
+    // the drag starts, and data is not called for the type itself.
     std::vector<std::string> mimeTypes;
     // The bytes in one of mimeTypes; called on the UI thread, possibly
     // several times, until onFinished.

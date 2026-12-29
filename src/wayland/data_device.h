@@ -80,6 +80,8 @@ private:
 
     // The drag this client runs.
     DragSource m_drag;
+    // Its files, offered through the portal too; empty when they are not.
+    std::vector<std::string> m_dragFiles;
     wl_data_source* m_dragSource = nullptr;
     xdg_toplevel_drag_v1* m_toplevelDrag = nullptr;
     uint32_t m_dragAction = 0;
