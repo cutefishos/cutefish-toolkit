@@ -59,7 +59,7 @@ public:
     void stopCoast();
     // Something else moved the view.
     void viewMoved();
-    bool isActive() const { return m_gesture || m_coasting || m_wheelAnimating; }
+    bool isActive() const { return m_gesture || m_coasting; }
     bool isScrolling() const { return m_scrolling; }
 
     // Milliseconds; tests replace it.
@@ -116,10 +116,8 @@ private:
     PointF m_snapDuration;
     PointF m_snapVelocity;
     PointF m_accumulatedDelta;
-    PointF m_wheelTarget;
     double m_shownTime;
     double m_coastTime = 0;
-    double m_wheelTime = 0;
     int m_axes = BothAxes;
     int m_dragAxes = NoAxes;
     int m_wheelStepTimer = 0;
@@ -127,7 +125,6 @@ private:
     bool m_axisChosen = false;
     bool m_gesture = false;
     bool m_coasting = false;
-    bool m_wheelAnimating = false;
     bool m_extrapolated = false;
     bool m_consumed = false;
     bool m_cancelled = false;

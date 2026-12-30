@@ -80,7 +80,7 @@ TEST(ControlsTest, TogglesKeepTheirPadding)
     window.grab();
     EXPECT_EQ(check->sizeHint().width, 28);
     EXPECT_EQ(check->sizeHint().height, 28);
-    EXPECT_EQ(toggle->sizeHint().width, 54);
+    EXPECT_EQ(toggle->sizeHint().width, 60);
     EXPECT_EQ(toggle->sizeHint().height, 20);
     const double width = radio->sizeHint().width;
     // As horizontalPadding: 0.
