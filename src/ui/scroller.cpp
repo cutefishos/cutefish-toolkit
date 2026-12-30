@@ -41,6 +41,11 @@ static constexpr int wheelStepDuration = 120;
 static constexpr double wheelPixelsPer120 = 45.0 / 120;
 // The compositor sends 10 axis units per click.
 static constexpr double wheelPixelsPerUnit = 4.5;
+// Smooth exponential glide rate (1/s) for mouse wheel steps.
+static constexpr double wheelResponse = 14.0;
+static constexpr double wheelSettleEpsilon = 0.25;
+static constexpr double wheelHoverThreshold = 6.0;
+static constexpr double wheelMaxFrameSeconds = 0.05;
 static constexpr double never = -std::numeric_limits<double>::infinity();
 
 static double monotonicClock()
@@ -99,6 +104,11 @@ void Scroller::tick(uint64_t frameTimeNs)
         stopTicking();
 
     bool fast = m_gesture && m_consumed;
+    if (!fast && m_wheelAnimating) {
+        const PointF position = m_target->position();
+        fast = std::hypot(m_wheelTarget.x - position.x, m_wheelTarget.y - position.y)
+                > wheelHoverThreshold;
+    }
     if (!fast && m_coasting) {
         const Axis x = m_target->horizontalAxis();
         const Axis y = m_target->verticalAxis();
@@ -168,7 +178,8 @@ double Scroller::eventTime(const ScrollEvent& event) const
 
 void Scroller::updateScrolling()
 {
-    const bool scrolling = (m_gesture && m_consumed) || m_coasting || m_wheelStepTimer;
+    const bool scrolling = (m_gesture && m_consumed) || m_coasting || m_wheelAnimating
+            || m_wheelStepTimer;
     if (scrolling == m_scrolling)
         return;
     m_scrolling = scrolling;
@@ -188,6 +199,7 @@ void Scroller::reset(bool restoreBounds)
     const bool moved = m_paged && m_gesture && m_consumed;
     m_gesture = false;
     m_coasting = false;
+    m_wheelAnimating = false;
     m_extrapolated = false;
     const bool consumed = std::exchange(m_consumed, false);
     m_velocity = {};
@@ -440,7 +452,8 @@ bool Scroller::handleDelta(PointF delta, double time, bool wheel, uint32_t modif
     const Axis y = m_target->verticalAxis();
 
     if (wheel) {
-        cancel();
+        if (m_gesture || m_coasting)
+            cancel();
         if ((modifiers & ShiftModifier) || (!y.enabled && x.enabled && delta.x == 0)) {
             delta.x = delta.y;
             delta.y = 0;
@@ -522,6 +535,31 @@ bool Scroller::handleDelta(PointF delta, double time, bool wheel, uint32_t modif
     }
 
     const PointF previous = m_target->position();
+    if (wheel && window()) {
+        PointF base = m_wheelAnimating ? m_wheelTarget : previous;
+        // Reversing direction mid-glide starts immediately from what is shown
+        // instead of consuming clicks against the remaining tail.
+        if (m_wheelAnimating && delta.x != 0 && (-delta.x) * (base.x - previous.x) < 0)
+            base.x = previous.x;
+        if (m_wheelAnimating && delta.y != 0 && (-delta.y) * (base.y - previous.y) < 0)
+            base.y = previous.y;
+        const PointF target = {bounded(base.x - delta.x, x.minimum, x.maximum),
+                               bounded(base.y - delta.y, y.minimum, y.maximum)};
+        if (same(target, base))
+            return false;
+        m_wheelTarget = target;
+        if (!m_wheelAnimating) {
+            m_wheelAnimating = true;
+            m_wheelTime = time;
+        }
+        if (m_wheelStepTimer) {
+            Application::instance()->loop().stopTimer(m_wheelStepTimer);
+            m_wheelStepTimer = 0;
+        }
+        scheduleFrame();
+        m_consumed = true;
+        return true;
+    }
     const PointF next = {bounded(previous.x - delta.x, x.minimum, x.maximum),
                          bounded(previous.y - delta.y, y.minimum, y.maximum)};
     setPosition(next);
@@ -617,6 +655,35 @@ void Scroller::startCoast(PointF position, double time)
 
 void Scroller::advance(double frameTime)
 {
+    if (m_wheelAnimating) {
+        if (frameTime < m_wheelTime) {
+            m_wheelTime = frameTime;
+            scheduleFrame();
+            return;
+        }
+        const double seconds = std::clamp((frameTime - m_wheelTime) / 1000.0, 0.0,
+                                          wheelMaxFrameSeconds);
+        const Axis x = m_target->horizontalAxis();
+        const Axis y = m_target->verticalAxis();
+        m_wheelTarget = {bounded(m_wheelTarget.x, x.minimum, x.maximum),
+                         bounded(m_wheelTarget.y, y.minimum, y.maximum)};
+        const PointF current = m_target->position();
+        const double factor = seconds > 0 ? 1.0 - std::exp(-wheelResponse * seconds) : 0.0;
+        PointF next = current + (m_wheelTarget - current) * factor;
+        if (std::abs(m_wheelTarget.x - next.x) < wheelSettleEpsilon)
+            next.x = m_wheelTarget.x;
+        if (std::abs(m_wheelTarget.y - next.y) < wheelSettleEpsilon)
+            next.y = m_wheelTarget.y;
+        m_wheelTime = frameTime;
+        setPosition(next);
+        if (same(next, m_wheelTarget))
+            m_wheelAnimating = false;
+        else
+            scheduleFrame();
+        updateScrolling();
+        return;
+    }
+
     const double time = frameTime - resampleLatency;
     if (!isActive())
         return;

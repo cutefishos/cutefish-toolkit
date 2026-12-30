@@ -407,6 +407,8 @@ TEST(MenuTest, WheelScrollsALongMenu)
     wheel.value120Y = 120;
     for (int i = 0; i < 5; ++i)
         TestInput::scroll(*popup, row, wheel);
+    for (int i = 0; i < 20; ++i)
+        popup->grab();
     TestInput::click(*popup, row);
     ASSERT_EQ(chosen.size(), 2u);
     EXPECT_NE(chosen[1], chosen[0]);

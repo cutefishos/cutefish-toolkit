@@ -149,6 +149,13 @@ TEST_F(ScrollTest, WheelStepsAtOnce)
     event.value120Y = 120;
     event.deltaY = 10;
     TestInput::scroll(scene.window, {50, 50}, event);
+    // Smooth wheel scrolling glides over frames toward the target instead of jumping.
+    EXPECT_EQ(scene.left->scrollPosition().y, 500);
+    frame(scene.window, 1016);
+    EXPECT_GT(scene.left->scrollPosition().y, 500);
+    EXPECT_LT(scene.left->scrollPosition().y, 545);
+    for (int time = 1032; time <= 1600; time += 16)
+        frame(scene.window, time);
     EXPECT_EQ(scene.left->scrollPosition().y, 545);
 }
 
@@ -474,7 +481,8 @@ TEST_F(ScrollTest, WheelStepHoversInTheNextFrame)
     event.value120Y = 120;
     event.deltaY = 10;
     TestInput::scroll(scene.window, {50, 50}, event);
-    frame(scene.window, 1000);
+    for (int time = 1016; time <= 1400; time += 16)
+        frame(scene.window, time);
     HoverRow* under = scene.rowUnder({50, 50});
     EXPECT_NE(under, hovered);
     EXPECT_FALSE(hovered->isHovered());
