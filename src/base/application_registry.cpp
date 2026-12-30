@@ -496,6 +496,10 @@ std::shared_ptr<const DesktopEntry> ApplicationRegistry::resolveWindow(const std
 {
     if (const std::string bundlePath = bundle::bundleOfProgram(executablePath); !bundlePath.empty())
         return byPath(bundlePath);
+    if (appId.starts_with('/')) {
+        if (const std::string bundlePath = bundle::bundlePath(appId); !bundlePath.empty())
+            return byPath(bundlePath);
+    }
 
     const std::string wantedAppId = normalized(appId);
     const std::string wantedClass = normalized(windowClass);

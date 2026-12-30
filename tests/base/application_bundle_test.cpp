@@ -334,10 +334,12 @@ TEST(ApplicationBundleTest, ListsInstalledBundlesWhenAnEntryRunsThem)
     EXPECT_EQ(registry->installedById(installed), entry);
     EXPECT_EQ(registry->byPath(installed + "/"), entry);
 
-    // Its program is the bundle's, whatever the window calls itself, and no
-    // other window is.
+    // Its program is the bundle's, whatever the window calls itself, and a
+    // helper window names the bundle by its path; no other window matches.
     EXPECT_EQ(registry->resolveWindow("org.example.Editor", "", installed + "/Contents/MacOS/Editor", "Editor"),
               entry);
+    EXPECT_EQ(registry->resolveWindow(installed, "", "/usr/libexec/helper", "helper"), entry);
+    EXPECT_EQ(registry->resolveWindow("Editor.app", "", "/usr/libexec/helper", "helper"), nullptr);
     EXPECT_EQ(registry->resolveWindow("Editor", "Editor", "/usr/bin/editor", "editor"), nullptr);
 
     fs::rename(installed, bundles.path() + "/Renamed.app");
