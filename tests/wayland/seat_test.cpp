@@ -192,10 +192,12 @@ public:
     void touchCancel() override { ++touchesCancelled; }
     void keyboardEnter() override { ++keyboardEntered; }
     void keyboardLeave() override { ++keyboardLeft; }
-    void key(const KeyEvent&, bool pressed) override
+    void key(const KeyEvent& event, bool pressed) override
     {
-        if (pressed)
+        if (pressed) {
             ++keysPressed;
+            lastKey = event;
+        }
     }
     void textInput(const TextInputEvent&) override {}
 
@@ -206,6 +208,7 @@ public:
     int keyboardEntered = 0;
     int keyboardLeft = 0;
     int keysPressed = 0;
+    KeyEvent lastKey;
     std::vector<GestureEvent> gestures;
 };
 
@@ -223,6 +226,33 @@ void settle(FakeCompositor& compositor, wl_display* display)
     wl_display_roundtrip(display);
 }
 
+
+// The text of the keymap of `layout`, and the masks of the modifiers in it.
+struct TestKeymap
+{
+    explicit TestKeymap(const char* layout)
+    {
+        xkb_context* context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+        xkb_rule_names names = {};
+        names.layout = layout;
+        xkb_keymap* keymap = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+        if (keymap) {
+            char* string = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
+            text = string;
+            free(string);
+            control = 1u << xkb_keymap_mod_get_index(keymap, XKB_MOD_NAME_CTRL);
+            altGr = 1u << xkb_keymap_mod_get_index(keymap, "Mod5");
+            numLock = 1u << xkb_keymap_mod_get_index(keymap, "Mod2");
+        }
+        xkb_keymap_unref(keymap);
+        xkb_context_unref(context);
+    }
+
+    std::string text;
+    uint32_t control = 0;
+    uint32_t altGr = 0;
+    uint32_t numLock = 0;
+};
 
 static void runFor(base::EventLoop& loop, std::chrono::milliseconds duration)
 {
@@ -369,4 +399,85 @@ TEST(SeatTest, ZeroRepeatRateStopsTheRepeat)
     ASSERT_EQ(target.keysPressed, 1);
     runFor(loop, std::chrono::milliseconds(200));
     EXPECT_EQ(target.keysPressed, 1);
+}
+
+// Control+C is Control+C under a layout of another script, where the key
+// itself types no Latin letter.
+TEST(SeatTest, ALayoutWithoutLatinLettersKeepsTheShortcuts)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+
+    InputTarget target;
+    auto shell = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    compositor.post([](FakeCompositor& self) {
+        wl_seat_send_capabilities(self.last(wl_seat_interface), WL_SEAT_CAPABILITY_KEYBOARD);
+    });
+    connection->flush();
+    settle(compositor, connection->display());
+
+    const auto useLayout = [&](const TestKeymap& keymap) {
+        compositor.post([text = keymap.text](FakeCompositor& self) {
+            wl_resource* surface = self.last(wl_surface_interface);
+            wl_resource* keyboard = self.last(wl_keyboard_interface);
+            if (!surface || !keyboard)
+                return;
+            const int fd = memfd_create("keymap", MFD_CLOEXEC);
+            (void)!write(fd, text.c_str(), text.size() + 1);
+            wl_keyboard_send_keymap(keyboard, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, uint32_t(text.size() + 1));
+            close(fd);
+            wl_keyboard_send_repeat_info(keyboard, 0, 0);
+            wl_array keys;
+            wl_array_init(&keys);
+            wl_keyboard_send_enter(keyboard, 1, surface, &keys);
+            wl_array_release(&keys);
+        });
+        settle(compositor, connection->display());
+        // The keymap compiles on another thread.
+        runFor(loop, std::chrono::milliseconds(300));
+    };
+    const auto press = [&](uint32_t code, uint32_t modifiers, uint32_t group = 0) {
+        target.lastKey = KeyEvent();
+        compositor.post([code, modifiers, group](FakeCompositor& self) {
+            wl_resource* keyboard = self.last(wl_keyboard_interface);
+            wl_keyboard_send_modifiers(keyboard, 2, modifiers, 0, 0, group);
+            wl_keyboard_send_key(keyboard, 3, 0, code, WL_KEYBOARD_KEY_STATE_PRESSED);
+            wl_keyboard_send_key(keyboard, 4, 0, code, WL_KEYBOARD_KEY_STATE_RELEASED);
+        });
+        settle(compositor, connection->display());
+        return target.lastKey;
+    };
+
+    const TestKeymap hebrew("il");
+    ASSERT_FALSE(hebrew.text.empty());
+    useLayout(hebrew);
+    EXPECT_EQ(press(KEY_C, hebrew.control).key, uint32_t(XKB_KEY_c));
+    // These two type a slash and an apostrophe on the Hebrew layout.
+    EXPECT_EQ(press(KEY_Q, hebrew.control).key, uint32_t(XKB_KEY_q));
+    EXPECT_EQ(press(KEY_W, hebrew.control).key, uint32_t(XKB_KEY_w));
+    EXPECT_EQ(press(KEY_LEFT, hebrew.control).key, uint32_t(XKB_KEY_Left));
+    EXPECT_EQ(press(KEY_KP0, hebrew.control | hebrew.numLock).key, uint32_t(XKB_KEY_KP_0));
+    // Typing is left alone, also with AltGr.
+    const KeyEvent typed = press(KEY_C, 0);
+    EXPECT_EQ(typed.key, uint32_t(XKB_KEY_hebrew_bet));
+    EXPECT_EQ(typed.text, "\u05d1");
+    EXPECT_EQ(press(KEY_C, hebrew.control | hebrew.altGr).key, press(KEY_C, hebrew.altGr).key);
+
+    const TestKeymap russian("ru");
+    useLayout(russian);
+    EXPECT_EQ(press(KEY_V, russian.control).key, uint32_t(XKB_KEY_v));
+
+    // The active layout decides when a compositor sends several.
+    const TestKeymap both("fr,il");
+    useLayout(both);
+    EXPECT_EQ(press(KEY_Q, both.control, 0).key, uint32_t(XKB_KEY_a));
+    EXPECT_EQ(press(KEY_Q, both.control, 1).key, uint32_t(XKB_KEY_q));
+
+    // Layouts with Latin letters keep their own symbols.
+    const TestKeymap german("de");
+    useLayout(german);
+    EXPECT_EQ(press(KEY_Z, german.control).key, uint32_t(XKB_KEY_y));
+    EXPECT_EQ(press(KEY_SEMICOLON, german.control).key, uint32_t(XKB_KEY_odiaeresis));
 }

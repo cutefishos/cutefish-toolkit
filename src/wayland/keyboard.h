@@ -51,11 +51,14 @@ private:
     // Keymaps and compose tables take milliseconds to compile, so a thread
     // compiles them; key and modifier events wait for the keymap.
     void compileKeymap(std::string text);
-    void setKeymap(xkb_keymap* keymap);
+    void setKeymap(xkb_keymap* keymap, xkb_keymap* latinKeymap);
     void handleModifiers(uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
     void handleKey(uint32_t key, uint32_t state);
     // Returns false while a compose sequence swallows the key.
     bool translate(uint32_t keycode, bool compose, KeyEvent* event);
+    // The key a shortcut held with the modifiers down means: the one a US
+    // layout has there when the active layout types no Latin letters.
+    uint32_t shortcutKey(uint32_t keycode, uint32_t symbol) const;
     void deliver(const KeyEvent& event, bool pressed);
     void startRepeat(uint32_t keycode);
     void repeatKey();
@@ -65,6 +68,8 @@ private:
     wl_keyboard* m_keyboard;
     std::string m_keymapText;
     xkb_keymap* m_keymap = nullptr;
+    // A US keymap, only while a layout of m_keymap types no Latin letters.
+    xkb_keymap* m_latinKeymap = nullptr;
     xkb_state* m_state = nullptr;
     xkb_compose_table* m_composeTable = nullptr;
     xkb_compose_state* m_composeState = nullptr;

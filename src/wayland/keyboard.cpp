@@ -6,6 +6,7 @@
 #include <chrono>
 #include <clocale>
 #include <cstring>
+#include <linux/input-event-codes.h>
 #include <memory>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -17,6 +18,29 @@
 #include "wayland/shell_surface.h"
 
 namespace cutefish::ui::wayland {
+
+// Evdev codes are xkb's less 8.
+static constexpr uint32_t kEvdevToXkbOffset = 8;
+
+// Whether the A key types a Latin letter in the layout; it does in every
+// layout of the Latin script, though not always an A.
+static bool typesLatin(xkb_keymap* keymap, xkb_layout_index_t layout)
+{
+    const xkb_keysym_t* symbols = nullptr;
+    if (xkb_keymap_key_get_syms_by_level(keymap, KEY_A + kEvdevToXkbOffset, layout, 0, &symbols) < 1)
+        return false;
+    return symbols[0] >= XKB_KEY_a && symbols[0] <= XKB_KEY_z;
+}
+
+static bool allTypeLatin(xkb_keymap* keymap)
+{
+    const xkb_layout_index_t layouts = xkb_keymap_num_layouts_for_key(keymap, KEY_A + kEvdevToXkbOffset);
+    for (xkb_layout_index_t layout = 0; layout < layouts; ++layout) {
+        if (!typesLatin(keymap, layout))
+            return false;
+    }
+    return true;
+}
 
 struct KeyboardListeners
 {
@@ -118,6 +142,7 @@ Keyboard::~Keyboard()
     xkb_compose_table_unref(m_composeTable);
     xkb_state_unref(m_state);
     xkb_keymap_unref(m_keymap);
+    xkb_keymap_unref(m_latinKeymap);
 }
 
 void Keyboard::compileKeymap(std::string text)
@@ -129,13 +154,25 @@ void Keyboard::compileKeymap(std::string text)
             xkb_keymap* keymap = context ? xkb_keymap_new_from_string(context, text.c_str(), XKB_KEYMAP_FORMAT_TEXT_V1,
                                                                       XKB_KEYMAP_COMPILE_NO_FLAGS)
                                          : nullptr;
+            xkb_keymap* latin = nullptr;
+            if (keymap && !allTypeLatin(keymap)) {
+                xkb_rule_names names = {};
+                names.model = "pc101";
+                names.layout = "us";
+                names.variant = "";
+                names.options = "";
+                latin = xkb_keymap_new_from_names(context, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
+            }
             xkb_context_unref(context);
-            return std::shared_ptr<xkb_keymap>(keymap, xkb_keymap_unref);
+            return std::pair(std::shared_ptr<xkb_keymap>(keymap, xkb_keymap_unref),
+                             std::shared_ptr<xkb_keymap>(latin, xkb_keymap_unref));
         },
-        [this](std::shared_ptr<xkb_keymap> keymap) { setKeymap(keymap.get()); });
+        [this](std::pair<std::shared_ptr<xkb_keymap>, std::shared_ptr<xkb_keymap>> keymaps) {
+            setKeymap(keymaps.first.get(), keymaps.second.get());
+        });
 }
 
-void Keyboard::setKeymap(xkb_keymap* keymap)
+void Keyboard::setKeymap(xkb_keymap* keymap, xkb_keymap* latinKeymap)
 {
     const std::optional<Modifiers> modifiers = m_pendingModifiers;
     const std::vector<std::pair<uint32_t, uint32_t>> keys = std::move(m_pendingKeys);
@@ -145,7 +182,9 @@ void Keyboard::setKeymap(xkb_keymap* keymap)
         return;
     xkb_state_unref(m_state);
     xkb_keymap_unref(m_keymap);
+    xkb_keymap_unref(m_latinKeymap);
     m_keymap = xkb_keymap_ref(keymap);
+    m_latinKeymap = latinKeymap ? xkb_keymap_ref(latinKeymap) : nullptr;
     m_state = xkb_state_new(keymap);
     if (modifiers)
         handleModifiers(modifiers->depressed, modifiers->latched, modifiers->locked, modifiers->group);
@@ -186,8 +225,7 @@ void Keyboard::handleKey(uint32_t key, uint32_t state)
     }
     if (!m_state)
         return;
-    // Evdev codes are xkb's less 8.
-    const uint32_t keycode = key + 8;
+    const uint32_t keycode = key + kEvdevToXkbOffset;
     const bool pressed = state == WL_KEYBOARD_KEY_STATE_PRESSED;
 
     KeyEvent event;
@@ -247,11 +285,29 @@ bool Keyboard::translate(uint32_t keycode, bool compose, KeyEvent* event)
         text[0] = 0;
 
     event->key = symbol == XKB_KEY_ISO_Left_Tab ? XKB_KEY_Tab : xkb_keysym_to_lower(symbol);
-    event->keycode = keycode - 8;
+    if (!composed)
+        event->key = shortcutKey(keycode, event->key);
+    event->keycode = keycode - kEvdevToXkbOffset;
     event->text = text;
     event->modifiers = m_modifiers;
     event->repeat = false;
     return true;
+}
+
+uint32_t Keyboard::shortcutKey(uint32_t keycode, uint32_t symbol) const
+{
+    // Without a modifier the key types, and AltGr types as well.
+    if (!m_latinKeymap || !(m_modifiers & (ControlModifier | AltModifier | SuperModifier))
+        || xkb_state_mod_name_is_active(m_state, "Mod5", XKB_STATE_MODS_EFFECTIVE) > 0)
+        return symbol;
+    // The arrows, the keypad and the like are the same everywhere.
+    if ((symbol >= XKB_KEY_BackSpace && symbol <= XKB_KEY_Delete) || xkb_keysym_to_utf32(symbol) <= ' '
+        || typesLatin(m_keymap, xkb_state_key_get_layout(m_state, keycode)))
+        return symbol;
+    const xkb_keysym_t* symbols = nullptr;
+    if (xkb_keymap_key_get_syms_by_level(m_latinKeymap, keycode, 0, 0, &symbols) < 1)
+        return symbol;
+    return xkb_keysym_to_lower(symbols[0]);
 }
 
 void Keyboard::deliver(const KeyEvent& event, bool pressed)
