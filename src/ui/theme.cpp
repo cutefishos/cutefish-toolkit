@@ -55,7 +55,8 @@ std::string Theme::currentIconTheme()
 
 void Theme::setCurrent(const Theme& theme)
 {
-    const bool fontChanged = theme.fontFamily != s_current.fontFamily;
+    const bool fontChanged = theme.fontFamily != s_current.fontFamily
+        || theme.fixedFontFamily != s_current.fixedFontFamily;
     {
         const std::lock_guard lock(s_iconThemeMutex);
         s_current = theme;

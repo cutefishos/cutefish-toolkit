@@ -12,8 +12,9 @@ namespace cutefish::ui {
 
 class Animation;
 
-// A switch: a pill in the accent colour when on, its white handle
-// sliding across.
+// A macOS 27-style Liquid Glass switch: an elongated pill track in the
+// system accent colour when on, with a capsule thumb that lifts into a
+// translucent glass lens when pressed.
 class Switch : public ToggleControl
 {
 public:

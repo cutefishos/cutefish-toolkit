@@ -127,15 +127,22 @@ private:
         std::string path;
         std::string plate;
         std::string dated;
+        // True for non-symbolic application icons (native or foreign), so the
+        // loader gives every app icon the same outer squircle shape.
+        bool appShape = false;
+        // True for non-native application icons that should be normalized onto
+        // the sampled gradient squircle tile even if the theme has no plate SVG.
+        bool normalize = false;
     };
 
     IconTheme& theme(const std::string& name);
     std::string lookup(const std::string& current, const std::string& name, const std::string& requested, int size,
-                       int scale, bool* foreign);
+                       int scale, bool* foreign, bool* isApp = nullptr);
     Resolved resolve(const std::string& name, int size, double scale);
     // Touches nothing of the loader: any thread.
     static sk_sp<SkImage> rasterise(const std::string& path, int size, const Color* tint,
-                                    const std::string& plate = {});
+                                    const std::string& plate = {}, bool clipAppShape = false,
+                                    bool normalizeAppIcon = false);
     // The dated drawing with today's date, for an item of the logical size,
     // stored under the key; null for a file without one.
     sk_sp<SkImage> datedIcon(const Resolved& resolved, const std::string& key, int size, int pixels);

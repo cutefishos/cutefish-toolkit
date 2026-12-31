@@ -8,6 +8,7 @@
 #include <cmath>
 #include <ctime>
 #include <limits>
+#include <unordered_map>
 #include <utility>
 
 #include "base/event_loop.h"
@@ -41,6 +42,11 @@ static constexpr int wheelStepDuration = 120;
 static constexpr double wheelPixelsPer120 = 45.0 / 120;
 // The compositor sends 10 axis units per click.
 static constexpr double wheelPixelsPerUnit = 4.5;
+// Smooth exponential glide rate (1/s) for mouse wheel steps.
+static constexpr double wheelResponse = 14.0;
+static constexpr double wheelSettleEpsilon = 0.25;
+static constexpr double wheelHoverThreshold = 6.0;
+static constexpr double wheelMaxFrameSeconds = 0.05;
 static constexpr double never = -std::numeric_limits<double>::infinity();
 
 static double monotonicClock()
@@ -67,6 +73,27 @@ static bool same(PointF a, PointF b)
     return std::abs(a.x - b.x) <= 1e-12 && std::abs(a.y - b.y) <= 1e-12;
 }
 
+// Kept out of Scroller's object layout to preserve ABI compatibility with
+// binaries compiled against the system cutefish-toolkit headers.
+struct WheelGlideState
+{
+    PointF target;
+    double time = 0;
+};
+
+static std::unordered_map<const Scroller*, WheelGlideState>& wheelGlides()
+{
+    static auto* states = new std::unordered_map<const Scroller*, WheelGlideState>();
+    return *states;
+}
+
+static WheelGlideState* findWheelGlide(const Scroller* scroller)
+{
+    auto& states = wheelGlides();
+    const auto it = states.find(scroller);
+    return it == states.end() ? nullptr : &it->second;
+}
+
 Scroller::Scroller(Window* window, Target* target)
     : FrameClient(window)
     , m_target(target)
@@ -76,6 +103,7 @@ Scroller::Scroller(Window* window, Target* target)
 
 Scroller::~Scroller()
 {
+    wheelGlides().erase(this);
     if (m_wheelStepTimer)
         Application::instance()->loop().stopTimer(m_wheelStepTimer);
 }
@@ -99,7 +127,13 @@ void Scroller::tick(uint64_t frameTimeNs)
         stopTicking();
 
     bool fast = m_gesture && m_consumed;
-    if (!fast && m_coasting) {
+    if (const WheelGlideState* wheel = findWheelGlide(this)) {
+        if (!fast) {
+            const PointF position = m_target->position();
+            fast = std::hypot(wheel->target.x - position.x, wheel->target.y - position.y)
+                    > wheelHoverThreshold;
+        }
+    } else if (!fast && m_coasting) {
         const Axis x = m_target->horizontalAxis();
         const Axis y = m_target->verticalAxis();
         const PointF position = m_target->position();
@@ -168,7 +202,8 @@ double Scroller::eventTime(const ScrollEvent& event) const
 
 void Scroller::updateScrolling()
 {
-    const bool scrolling = (m_gesture && m_consumed) || m_coasting || m_wheelStepTimer;
+    const bool scrolling = (m_gesture && m_consumed) || m_coasting || findWheelGlide(this)
+            || m_wheelStepTimer;
     if (scrolling == m_scrolling)
         return;
     m_scrolling = scrolling;
@@ -183,8 +218,9 @@ void Scroller::cancel(bool restoreBounds)
 
 void Scroller::reset(bool restoreBounds)
 {
-    const bool wasActive = isActive();
-    const bool snapping = m_paged && m_coasting;
+    const bool wheelGliding = wheelGlides().erase(this) > 0;
+    const bool wasActive = isActive() || wheelGliding;
+    const bool snapping = m_paged && m_coasting && !wheelGliding;
     const bool moved = m_paged && m_gesture && m_consumed;
     m_gesture = false;
     m_coasting = false;
@@ -214,7 +250,7 @@ void Scroller::reset(bool restoreBounds)
 void Scroller::settle()
 {
     // A page snap is how a paged view settles.
-    if (m_paged && m_coasting)
+    if (m_paged && m_coasting && !findWheelGlide(this))
         return;
 
     const double time = m_shownTime == never ? clock() - resampleLatency : m_shownTime;
@@ -293,7 +329,8 @@ void Scroller::begin()
 {
     m_gesture = true;
     // A page snap runs on until the fingers move.
-    m_coasting = m_paged && m_coasting;
+    const bool wheelGliding = wheelGlides().erase(this) > 0;
+    m_coasting = m_paged && m_coasting && !wheelGliding;
     m_extrapolated = false;
     m_consumed = false;
     m_cancelled = false;
@@ -440,7 +477,8 @@ bool Scroller::handleDelta(PointF delta, double time, bool wheel, uint32_t modif
     const Axis y = m_target->verticalAxis();
 
     if (wheel) {
-        cancel();
+        if (m_gesture || (m_coasting && !findWheelGlide(this)))
+            cancel();
         if ((modifiers & ShiftModifier) || (!y.enabled && x.enabled && delta.x == 0)) {
             delta.x = delta.y;
             delta.y = 0;
@@ -522,6 +560,33 @@ bool Scroller::handleDelta(PointF delta, double time, bool wheel, uint32_t modif
     }
 
     const PointF previous = m_target->position();
+    if (wheel && window()) {
+        WheelGlideState* state = findWheelGlide(this);
+        PointF base = state ? state->target : previous;
+        // Reversing direction mid-glide starts immediately from what is shown
+        // instead of consuming clicks against the remaining tail.
+        if (state && delta.x != 0 && (-delta.x) * (base.x - previous.x) < 0)
+            base.x = previous.x;
+        if (state && delta.y != 0 && (-delta.y) * (base.y - previous.y) < 0)
+            base.y = previous.y;
+        const PointF target = {bounded(base.x - delta.x, x.minimum, x.maximum),
+                               bounded(base.y - delta.y, y.minimum, y.maximum)};
+        if (same(target, base))
+            return false;
+        if (state) {
+            state->target = target;
+        } else {
+            wheelGlides()[this] = {target, time};
+            m_coasting = true;
+        }
+        if (m_wheelStepTimer) {
+            Application::instance()->loop().stopTimer(m_wheelStepTimer);
+            m_wheelStepTimer = 0;
+        }
+        scheduleFrame();
+        m_consumed = true;
+        return true;
+    }
     const PointF next = {bounded(previous.x - delta.x, x.minimum, x.maximum),
                          bounded(previous.y - delta.y, y.minimum, y.maximum)};
     setPosition(next);
@@ -617,6 +682,38 @@ void Scroller::startCoast(PointF position, double time)
 
 void Scroller::advance(double frameTime)
 {
+    if (WheelGlideState* state = findWheelGlide(this)) {
+        if (frameTime < state->time) {
+            state->time = frameTime;
+            scheduleFrame();
+            return;
+        }
+        const double seconds = std::clamp((frameTime - state->time) / 1000.0, 0.0,
+                                          wheelMaxFrameSeconds);
+        const Axis x = m_target->horizontalAxis();
+        const Axis y = m_target->verticalAxis();
+        const PointF target = {bounded(state->target.x, x.minimum, x.maximum),
+                               bounded(state->target.y, y.minimum, y.maximum)};
+        state->target = target;
+        const PointF current = m_target->position();
+        const double factor = seconds > 0 ? 1.0 - std::exp(-wheelResponse * seconds) : 0.0;
+        PointF next = current + (target - current) * factor;
+        if (std::abs(target.x - next.x) < wheelSettleEpsilon)
+            next.x = target.x;
+        if (std::abs(target.y - next.y) < wheelSettleEpsilon)
+            next.y = target.y;
+        state->time = frameTime;
+        setPosition(next);
+        if (same(next, target)) {
+            wheelGlides().erase(this);
+            m_coasting = false;
+        } else if (findWheelGlide(this)) {
+            scheduleFrame();
+        }
+        updateScrolling();
+        return;
+    }
+
     const double time = frameTime - resampleLatency;
     if (!isActive())
         return;
