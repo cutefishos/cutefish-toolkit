@@ -75,6 +75,7 @@ private:
     EglContext() = default;
 
     bool initialize(wl_display* display);
+    bool bindDrawingToBack(EGLSurface surface);
     void waitUntilReady() const
     {
         if (m_initializer.joinable())
@@ -86,6 +87,7 @@ private:
     EGLDisplay m_display = EGL_NO_DISPLAY;
     EGLConfig m_config = nullptr;
     EGLContext m_context = EGL_NO_CONTEXT;
+    EGLint m_clientVersion = 0;
     int m_stencilBits = 0;
     bool m_hasBufferAge = false;
     PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC m_swapBuffersWithDamage = nullptr;

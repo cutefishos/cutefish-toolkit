@@ -30,11 +30,11 @@ static constexpr auto kIdleDelay = std::chrono::seconds(5);
 
 // One config with alpha serves every window: popups are translucent around
 // their rounded body, and opaque windows say so with their opaque region.
-static EGLConfig chooseConfig(EGLDisplay display)
+static EGLConfig chooseConfig(EGLDisplay display, EGLint renderableType)
 {
     const EGLint attributes[] = {
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_RENDERABLE_TYPE, renderableType,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
         EGL_BLUE_SIZE, 8,
@@ -47,7 +47,9 @@ static EGLConfig chooseConfig(EGLDisplay display)
         return nullptr;
 
     std::vector<EGLConfig> configs(count);
-    eglChooseConfig(display, attributes, configs.data(), count, &count);
+    if (!eglChooseConfig(display, attributes, configs.data(), count, &count) || count == 0)
+        return nullptr;
+    configs.resize(count);
     for (EGLConfig config : configs) {
         EGLint alpha = 0;
         EGLint red = 0;
@@ -64,12 +66,15 @@ static EGLConfig chooseConfig(EGLDisplay display)
 // context, so a desktop OpenGL context of another thread (which draws to the
 // front by default) can leave ours drawing to a front buffer that is never
 // shown. A window surface is bound back to its back buffer explicitly.
-static bool bindDrawingToBack(EGLDisplay display, EGLSurface surface, EGLContext context)
+bool EglContext::bindDrawingToBack(EGLSurface surface)
 {
-    if (!eglMakeCurrent(display, surface, surface, context))
+    if (!eglMakeCurrent(m_display, surface, surface, m_context))
         return false;
-    static const GLenum back = GL_BACK;
-    glDrawBuffers(1, &back);
+    // In core ES 2 the default framebuffer has one implicit back buffer.
+    if (m_clientVersion >= 3) {
+        const GLenum back = GL_BACK;
+        glDrawBuffers(1, &back);
+    }
     return true;
 }
 
@@ -110,11 +115,24 @@ bool EglContext::initialize(wl_display* display)
         fprintf(stderr, "cutefish-toolkit: cannot initialise EGL\n");
         return false;
     }
-    eglBindAPI(EGL_OPENGL_ES_API);
-
-    m_config = chooseConfig(m_display);
-    if (!m_config) {
-        fprintf(stderr, "cutefish-toolkit: no suitable EGL config\n");
+    if (!eglBindAPI(EGL_OPENGL_ES_API)) {
+        fprintf(stderr, "cutefish-toolkit: cannot bind the GLES API\n");
+        return false;
+    }
+    for (const EGLint version : {3, 2}) {
+        EGLConfig config = chooseConfig(m_display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_ES2_BIT);
+        if (!config)
+            continue;
+        const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+        m_context = eglCreateContext(m_display, config, EGL_NO_CONTEXT, attributes);
+        if (m_context != EGL_NO_CONTEXT) {
+            m_config = config;
+            m_clientVersion = version;
+            break;
+        }
+    }
+    if (m_context == EGL_NO_CONTEXT) {
+        fprintf(stderr, "cutefish-toolkit: no usable GLES 3 or GLES 2 window config and context (RGBA8, stencil 8)\n");
         return false;
     }
     eglGetConfigAttrib(m_display, m_config, EGL_STENCIL_SIZE, &m_stencilBits);
@@ -132,15 +150,11 @@ bool EglContext::initialize(wl_display* display)
             eglGetProcAddress("eglSwapBuffersWithDamageEXT"));
     }
 
-    const EGLint contextAttributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-    m_context = eglCreateContext(m_display, m_config, EGL_NO_CONTEXT, contextAttributes);
-    if (m_context == EGL_NO_CONTEXT) {
-        fprintf(stderr, "cutefish-toolkit: cannot create a GLES 3 context\n");
+    // Skia needs a current context to probe the driver; no window exists yet.
+    if (!eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context)) {
+        fprintf(stderr, "cutefish-toolkit: cannot make the GLES %d context current\n", m_clientVersion);
         return false;
     }
-
-    // Skia needs a current context to probe the driver; no window exists yet.
-    eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);
     const auto glString = [](GLenum name) {
         const GLubyte* value = glGetString(name);
         return std::string(value ? reinterpret_cast<const char*>(value) : "");
@@ -186,7 +200,10 @@ EGLSurface EglContext::createSurface(wl_egl_window* window)
         fprintf(stderr, "cutefish-toolkit: cannot create an EGL window surface\n");
         return surface;
     }
-    bindDrawingToBack(m_display, surface, m_context);
+    if (!bindDrawingToBack(surface)) {
+        eglDestroySurface(m_display, surface);
+        return EGL_NO_SURFACE;
+    }
     eglSwapInterval(m_display, 0);
     return surface;
 }
@@ -205,7 +222,7 @@ bool EglContext::makeCurrent(EGLSurface surface)
     waitUntilReady();
     if (eglGetCurrentSurface(EGL_DRAW) == surface && eglGetCurrentContext() == m_context)
         return true;
-    return bindDrawingToBack(m_display, surface, m_context);
+    return bindDrawingToBack(surface);
 }
 
 int EglContext::bufferAge(EGLSurface surface) const
