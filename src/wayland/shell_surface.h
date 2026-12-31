@@ -173,6 +173,7 @@ public:
     void setSkipTaskbar(bool skip);
     void setAlwaysOnTop(bool onTop);
     void setLevel(WindowLevel level);
+    void setShowHideAnimation(bool enabled);
     void hideApplication();
     void setRestoreId(const std::string& id);
     void setPlacementAnchor(const std::optional<PlacementAnchor>& anchor);

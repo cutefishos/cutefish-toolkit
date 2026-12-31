@@ -743,6 +743,12 @@ void ShellSurface::setLevel(WindowLevel level)
     cutefish_window_hints_v1_set_level(m_connection.windowHints(), m_surface, value);
 }
 
+void ShellSurface::setShowHideAnimation(bool enabled)
+{
+    if (m_connection.windowHints())
+        cutefish_window_hints_v1_set_show_hide_animation(m_connection.windowHints(), m_surface, enabled ? 1 : 0);
+}
+
 void ShellSurface::hideApplication()
 {
     if (m_connection.windowHints())

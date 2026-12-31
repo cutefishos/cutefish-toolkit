@@ -232,6 +232,16 @@
       </description>
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
+    <request name="set_show_hide_animation">
+      <description summary="whether the window animates in and out">
+        With enabled 0 the window appears and disappears at once, without the
+        compositor's opening and closing animations, as a menu drawn by the
+        client does. The default is 1. Persists until replaced. An enabled
+        other than 0 or 1 is an invalid_value error.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="enabled" type="uint"/>
+    </request>
     <event name="interactive_resize">
       <description summary="an interactive resize started or ended">
         Sent with active 1 when the user starts resizing one of the client's

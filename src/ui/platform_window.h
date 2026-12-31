@@ -160,6 +160,7 @@ public:
     virtual std::optional<GlassMaterial> requestedGlass() const { return std::nullopt; }
     // Where the window stacks; last so the earlier slots keep their places.
     virtual void setLevel(WindowLevel) {}
+    virtual void setShowHideAnimation(bool) {}
 
     // See Window::setFullScreenRevealHandler().
     std::function<void(int offset, int durationMs)> onFullScreenReveal;

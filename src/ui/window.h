@@ -324,6 +324,8 @@ public:
     void setAlwaysOnTop(bool onTop);
     // A window above the dock may also reach over the area the dock keeps.
     void setLevel(WindowLevel level);
+    // Off, the window appears and disappears without the desktop's animation.
+    void setShowHideAnimation(bool enabled);
     // The header's colour mode for the window buttons, whatever the theme,
     // unset follows the theme.
     void setHeaderDarkMode(std::optional<bool> dark);

@@ -95,6 +95,11 @@ void Window::setSkipTaskbar(bool skip)
     m_platform->setSkipTaskbar(skip);
 }
 
+void Window::setShowHideAnimation(bool enabled)
+{
+    m_platform->setShowHideAnimation(enabled);
+}
+
 void Window::setAlwaysOnTop(bool onTop)
 {
     m_platform->setAlwaysOnTop(onTop);

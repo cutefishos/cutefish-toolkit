@@ -292,6 +292,12 @@ void WaylandWindow::setLevel(WindowLevel level)
         m_shell->setLevel(level);
 }
 
+void WaylandWindow::setShowHideAnimation(bool enabled)
+{
+    if (m_shell)
+        m_shell->setShowHideAnimation(enabled);
+}
+
 void WaylandWindow::setRestoreId(const std::string& id)
 {
     if (m_shell)

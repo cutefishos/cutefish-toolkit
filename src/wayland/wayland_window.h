@@ -82,6 +82,7 @@ public:
     void setSkipTaskbar(bool skip) override;
     void setAlwaysOnTop(bool onTop) override;
     void setLevel(WindowLevel level) override;
+    void setShowHideAnimation(bool enabled) override;
     void hideApplication() override;
     void setRestoreId(const std::string& id) override;
     void setPlacementAnchor(const std::optional<PlacementAnchor>& anchor) override;

@@ -463,6 +463,28 @@ TEST(WindowHintsProtocolTest, LevelIsSentAndAlwaysOnTopStillWorks)
     EXPECT_EQ(requests[3].arguments, (std::vector<int64_t>{1}));
 }
 
+TEST(WindowHintsProtocolTest, ShowHideAnimationIsSent)
+{
+    FakeCompositor compositor;
+    base::EventLoop loop;
+    std::unique_ptr<wayland::Connection> connection = wayland::Connection::openFd(loop, compositor.clientFd);
+    ASSERT_TRUE(connection);
+    Target target;
+    auto shell = std::make_unique<wayland::ShellSurface>(*connection, &target);
+    shell->setShowHideAnimation(false);
+    shell->setShowHideAnimation(true);
+    connection->flush();
+    settle(compositor, connection->display());
+
+    std::vector<FakeCompositor::Request> requests = compositor.hints();
+    std::erase_if(requests, [](const FakeCompositor::Request& request) {
+        return request.name != "set_show_hide_animation";
+    });
+    ASSERT_EQ(requests.size(), 2u);
+    EXPECT_EQ(requests[0].arguments, (std::vector<int64_t>{0}));
+    EXPECT_EQ(requests[1].arguments, (std::vector<int64_t>{1}));
+}
+
 TEST(WindowHintsProtocolTest, OpacityAndScreenPositionAreSent)
 {
     {
