@@ -120,6 +120,11 @@ add_executable(cutefish-toolkit-gl-interface-tests gpu/gl_interface_test.cpp)
 target_link_libraries(cutefish-toolkit-gl-interface-tests PRIVATE cutefish-toolkit skia GTest::gtest GTest::gtest_main)
 gtest_discover_tests(cutefish-toolkit-gl-interface-tests PROPERTIES FIXTURES_REQUIRED isolation)
 
+# The driver reads its version limit once per process, so this one is alone.
+add_executable(cutefish-toolkit-gles2-tests gpu/gles2_context_test.cpp)
+target_link_libraries(cutefish-toolkit-gles2-tests PRIVATE cutefish-toolkit skia GTest::gtest GTest::gtest_main)
+gtest_discover_tests(cutefish-toolkit-gles2-tests PROPERTIES FIXTURES_REQUIRED isolation)
+
 # The font manager, called with a Skia of the test's own, and a font
 # configuration of its own process.
 add_executable(cutefish-toolkit-font-fallback-tests text/font_fallback_test.cpp)

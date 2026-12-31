@@ -5,6 +5,7 @@
 
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
+#include <GLES2/gl2ext.h>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,10 +31,10 @@ static constexpr auto kIdleDelay = std::chrono::seconds(5);
 
 // One config with alpha serves every window: popups are translucent around
 // their rounded body, and opaque windows say so with their opaque region.
-static EGLConfig chooseConfig(EGLDisplay display, EGLint renderableType)
+static EGLConfig chooseConfig(EGLDisplay display, EGLint surfaceType, EGLint renderableType)
 {
     const EGLint attributes[] = {
-        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_SURFACE_TYPE, surfaceType,
         EGL_RENDERABLE_TYPE, renderableType,
         EGL_RED_SIZE, 8,
         EGL_GREEN_SIZE, 8,
@@ -70,10 +71,9 @@ bool EglContext::bindDrawingToBack(EGLSurface surface)
 {
     if (!eglMakeCurrent(m_display, surface, surface, m_context))
         return false;
-    // In core ES 2 the default framebuffer has one implicit back buffer.
-    if (m_clientVersion >= 3) {
+    if (m_drawBuffers) {
         const GLenum back = GL_BACK;
-        glDrawBuffers(1, &back);
+        m_drawBuffers(1, &back);
     }
     return true;
 }
@@ -108,6 +108,25 @@ void EglContext::finishInitialization() const
     eglMakeCurrent(m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, m_context);
 }
 
+EGLContext EglContext::createNewestContext(EGLDisplay display, EGLint surfaceType, EGLConfig* config,
+                                           EGLint* clientVersion)
+{
+    for (const EGLint version : {3, 2}) {
+        EGLConfig candidate = chooseConfig(display, surfaceType,
+                                           version == 3 ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_ES2_BIT);
+        if (!candidate)
+            continue;
+        const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
+        EGLContext context = eglCreateContext(display, candidate, EGL_NO_CONTEXT, attributes);
+        if (context != EGL_NO_CONTEXT) {
+            *config = candidate;
+            *clientVersion = version;
+            return context;
+        }
+    }
+    return EGL_NO_CONTEXT;
+}
+
 bool EglContext::initialize(wl_display* display)
 {
     m_display = eglGetPlatformDisplay(EGL_PLATFORM_WAYLAND_KHR, display, nullptr);
@@ -119,18 +138,7 @@ bool EglContext::initialize(wl_display* display)
         fprintf(stderr, "cutefish-toolkit: cannot bind the GLES API\n");
         return false;
     }
-    for (const EGLint version : {3, 2}) {
-        EGLConfig config = chooseConfig(m_display, version == 3 ? EGL_OPENGL_ES3_BIT : EGL_OPENGL_ES2_BIT);
-        if (!config)
-            continue;
-        const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE};
-        m_context = eglCreateContext(m_display, config, EGL_NO_CONTEXT, attributes);
-        if (m_context != EGL_NO_CONTEXT) {
-            m_config = config;
-            m_clientVersion = version;
-            break;
-        }
-    }
+    m_context = createNewestContext(m_display, EGL_WINDOW_BIT, &m_config, &m_clientVersion);
     if (m_context == EGL_NO_CONTEXT) {
         fprintf(stderr, "cutefish-toolkit: no usable GLES 3 or GLES 2 window config and context (RGBA8, stencil 8)\n");
         return false;
@@ -159,6 +167,11 @@ bool EglContext::initialize(wl_display* display)
         const GLubyte* value = glGetString(name);
         return std::string(value ? reinterpret_cast<const char*>(value) : "");
     };
+    // Core GLES 2 cannot name the buffer it draws to.
+    if (m_clientVersion >= 3)
+        m_drawBuffers = glDrawBuffers;
+    else if (glString(GL_EXTENSIONS).find("GL_EXT_draw_buffers") != std::string::npos)
+        m_drawBuffers = reinterpret_cast<PFNGLDRAWBUFFERSEXTPROC>(eglGetProcAddress("glDrawBuffersEXT"));
     m_programCache = std::make_unique<ProgramCache>(glString(GL_VENDOR) + "\n" + glString(GL_RENDERER) + "\n"
                                                     + glString(GL_VERSION));
     GrContextOptions options;

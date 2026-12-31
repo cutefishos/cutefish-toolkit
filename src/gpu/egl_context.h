@@ -35,6 +35,10 @@ public:
     // goes on; the first call that needs the context waits for it there, and
     // exits the process when there is none.
     static std::unique_ptr<EglContext> createInBackground(wl_display* display);
+    // A GLES 3 context, or a GLES 2 one where the driver has no GLES 3, with
+    // the config and the version it was made for.
+    static EGLContext createNewestContext(EGLDisplay display, EGLint surfaceType, EGLConfig* config,
+                                          EGLint* clientVersion);
     ~EglContext();
 
     EglContext(const EglContext&) = delete;
@@ -54,6 +58,13 @@ public:
     {
         waitUntilReady();
         return m_config;
+    }
+    // The GLES major version of the context, 3 or 2; the config may take no
+    // newer one.
+    EGLint clientVersion() const
+    {
+        waitUntilReady();
+        return m_clientVersion;
     }
     int stencilBits() const
     {
@@ -88,6 +99,7 @@ private:
     EGLConfig m_config = nullptr;
     EGLContext m_context = EGL_NO_CONTEXT;
     EGLint m_clientVersion = 0;
+    void (*m_drawBuffers)(int count, const unsigned int* buffers) = nullptr;
     int m_stencilBits = 0;
     bool m_hasBufferAge = false;
     PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC m_swapBuffersWithDamage = nullptr;

@@ -16,9 +16,9 @@ namespace cutefish::ui {
 class Window;
 struct SubsurfacePrivate;
 
-// A child surface of a window that another thread draws with OpenGL ES 3
-// through EGL, such as a video. It sits in the window's logical
-// coordinates, below or above the window's own surface, and takes no input:
+// A child surface of a window that another thread draws with OpenGL ES 3, or
+// ES 2 where the driver has no ES 3, through EGL, such as a video. It sits in
+// the window's logical coordinates, below or above the window's own surface, and takes no input:
 // the window keeps every pointer event. Its EGL context is its own and
 // shares nothing with the window's.
 //

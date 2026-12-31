@@ -211,10 +211,10 @@ Subsurface::Subsurface(Window* window, Stacking stacking)
     gpu::EglContext& gpu = parent->gpuContext();
     d->eglDisplay = gpu.display();
     d->eglConfig = gpu.config();
-    const EGLint attributes[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
+    const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, gpu.clientVersion(), EGL_NONE};
     d->context = eglCreateContext(d->eglDisplay, d->eglConfig, EGL_NO_CONTEXT, attributes);
     if (d->context == EGL_NO_CONTEXT)
-        fprintf(stderr, "cutefish-toolkit: cannot create a GLES 3 context for a subsurface\n");
+        fprintf(stderr, "cutefish-toolkit: cannot create a GLES %d context for a subsurface\n", gpu.clientVersion());
     parent->addSubsurface(d.get());
 }
 
