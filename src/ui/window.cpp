@@ -1574,11 +1574,8 @@ void Window::updateCursor()
 
 void Window::scheduleRender()
 {
-    // A paint asked for while rendering is drawn on the next frame. One
-    // asked for while only a frame that drew nothing is pending, as an
-    // animation without visible progress ticks, renders at once and its
-    // commit takes over that frame's callback: it shows at the next refresh,
-    // as in a window that was idle.
+    // One paint can take over an unchanged frame's callback. Further
+    // layout requests must wait for the refresh even if that paint was empty.
     if (!m_configured || (m_framePending && !m_framePendingUnchanged) || m_rendering || m_platform->isHeadless())
         return;
     // The host renders when it composites next.
@@ -1628,8 +1625,8 @@ bool Window::renderFrame(uint64_t frameTimeNs, bool prepared)
     // progress ticks, keeps the frame callbacks coming without drawing.
     if (!hasPendingDamage() && m_platform->presentUnchanged(m_size, m_scale, background.a == 255)) {
         m_rendering = false;
+        m_framePendingUnchanged = !m_framePending;
         m_framePending = true;
-        m_framePendingUnchanged = true;
         return true;
     }
     const bool presented = m_platform->present(
