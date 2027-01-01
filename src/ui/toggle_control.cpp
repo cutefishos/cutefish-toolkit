@@ -36,6 +36,12 @@ const std::string& ToggleControl::text() const
     return m_label->text();
 }
 
+void ToggleControl::setWrap(bool wrap)
+{
+    m_label->setWrap(wrap);
+    requestLayout();
+}
+
 void ToggleControl::setChecked(bool checked)
 {
     if (checked == m_checked)
@@ -72,6 +78,17 @@ SizeF ToggleControl::sizeHint() const
             std::max(m_indicator.height, label.height) + pad.top + pad.bottom};
 }
 
+double ToggleControl::heightForWidth(double width) const
+{
+    const SizeF hint = sizeHint();
+    if (text().empty())
+        return hint.height;
+    const Margins pad = padding();
+    const double left = pad.left + m_indicator.width + Theme::current().mediumSpacing;
+    const double more = m_label->heightForWidth(std::max(0.0, width - left - pad.right)) - m_label->sizeHint().height;
+    return hint.height + std::max(0.0, more);
+}
+
 // Where the indicator goes in the padded control.
 RectF ToggleControl::indicatorRect() const
 {
@@ -80,7 +97,10 @@ RectF ToggleControl::indicatorRect() const
     const double available = bounds.width - pad.left - pad.right;
     const double x = m_kind == Kind::Switch && text().empty() ? pad.left + (available - m_indicator.width) / 2
                                                               : pad.left;
-    const double y = pad.top + (bounds.height - pad.top - pad.bottom - m_indicator.height) / 2;
+    double height = bounds.height - pad.top - pad.bottom;
+    if (!text().empty())
+        height -= std::max(0.0, heightForWidth(bounds.width) - sizeHint().height);
+    const double y = pad.top + (height - m_indicator.height) / 2;
     return {x, y, m_indicator.width, m_indicator.height};
 }
 

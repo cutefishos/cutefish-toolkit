@@ -88,6 +88,18 @@ TEST(ControlsTest, TogglesKeepTheirPadding)
     EXPECT_EQ(radio->sizeHint().width, width - 8);
 }
 
+TEST(ControlsTest, AWrappingCheckBoxGrowsByItsLines)
+{
+    CheckBox check("Automatically unlock this keyring whenever I'm logged in");
+    const double line = check.sizeHint().height;
+    EXPECT_EQ(check.heightForWidth(200), line);
+    check.setWrap(true);
+    EXPECT_EQ(check.heightForWidth(check.sizeHint().width + 1), line);
+    const double wrapped = check.heightForWidth(200);
+    EXPECT_GT(wrapped, line + 10);
+    EXPECT_GT(check.heightForWidth(120), wrapped);
+}
+
 TEST(ControlsTest, RadioButtonsTurnEachOtherOff)
 {
     Window window;

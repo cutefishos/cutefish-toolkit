@@ -23,6 +23,10 @@ public:
     void setText(std::string text);
     const std::string& text() const;
 
+    // Text too long for the width goes on below instead of eliding, with the
+    // indicator at its first line.
+    void setWrap(bool wrap);
+
     // Per side; the theme's unless set.
     void setPadding(Margins padding);
 
@@ -31,6 +35,7 @@ public:
     void setChecked(bool checked);
 
     SizeF sizeHint() const override;
+    double heightForWidth(double width) const override;
     bool acceptsPointer() const override { return true; }
     bool acceptsFocus() const override { return true; }
 
