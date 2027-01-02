@@ -42,6 +42,15 @@ foreach(library jxl jxl_threads)
     endif()
     set(CUTEFISH_${library}_SONAME ${CMAKE_MATCH_1})
 endforeach()
+# libsquashfs is opened on first use (src/base/appimage.cpp), by the SONAME
+# the library gives itself.
+pkg_check_modules(Squashfs REQUIRED libsquashfs1)
+find_library(CUTEFISH_squashfs_PATH NAMES squashfs HINTS ${Squashfs_LIBRARY_DIRS} REQUIRED)
+execute_process(COMMAND ${CMAKE_OBJDUMP} -p ${CUTEFISH_squashfs_PATH} OUTPUT_VARIABLE dynamic)
+if(NOT dynamic MATCHES "SONAME +([^\n]+)")
+    message(FATAL_ERROR "No SONAME in ${CUTEFISH_squashfs_PATH}")
+endif()
+set(CUTEFISH_SQUASHFS_SONAME ${CMAKE_MATCH_1})
 pkg_check_modules(SkiaDependencies REQUIRED IMPORTED_TARGET
     freetype2 harfbuzz icu-uc libpng libjpeg zlib expat)
 pkg_check_modules(WaylandProtocols REQUIRED wayland-protocols>=1.39)

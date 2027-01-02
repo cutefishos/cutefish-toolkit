@@ -3,6 +3,7 @@ include(GoogleTest)
 
 # Linked against the base library alone, which proves it needs no display.
 add_executable(cutefish-toolkit-base-tests
+    base/appimage_test.cpp
     base/application_bundle_test.cpp
     base/collator_test.cpp
     base/dbus_test.cpp

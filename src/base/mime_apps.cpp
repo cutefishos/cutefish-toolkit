@@ -251,7 +251,7 @@ static bool makeParentDirectory(const std::string& path)
 
 std::string listedId(const DesktopEntry& entry)
 {
-    return entry.bundle ? entry.path : entry.id + ".desktop";
+    return entry.isStandalone() ? entry.path : entry.id + ".desktop";
 }
 
 std::string userListPath()
@@ -396,8 +396,8 @@ std::vector<std::string> applications(const std::string& mimeType, const std::ve
 
         std::vector<std::shared_ptr<const DesktopEntry>> matches;
         for (const std::shared_ptr<const DesktopEntry>& entry : entries) {
-            const std::string listed = entry->bundle ? entry->path
-                                                     : std::filesystem::path(entry->path).filename().string();
+            const std::string listed = entry->isStandalone() ? entry->path
+                                                             : std::filesystem::path(entry->path).filename().string();
             if (!opensFiles(*entry) || contains(removed, listed))
                 continue;
             // A bundle opens the descendants of its types too, so it matches

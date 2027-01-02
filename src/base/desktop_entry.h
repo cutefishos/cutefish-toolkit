@@ -48,6 +48,10 @@ struct DesktopEntry
     // An application bundle rather than a .desktop file: path and id are the
     // bundle's folder.
     bool bundle = false;
+    // A self-contained AppImage executable: path and id are the file's path.
+    bool appImage = false;
+
+    bool isStandalone() const { return bundle || appImage; }
 
     // The XDG display rules for this desktop: Hidden, NoDisplay, TryExec,
     // OnlyShowIn and NotShowIn.

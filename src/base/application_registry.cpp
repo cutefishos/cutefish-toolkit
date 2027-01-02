@@ -10,6 +10,7 @@
 #include <unicode/coll.h>
 #include <unicode/unistr.h>
 
+#include "base/appimage.h"
 #include "base/application_bundle.h"
 #include "base/event_loop.h"
 #include "base/file.h"
@@ -77,28 +78,45 @@ static bool isScript(const std::string& name)
     return false;
 }
 
+static std::string standalonePath(const std::string& path)
+{
+    if (std::string bundle = bundle::bundlePath(path); !bundle.empty())
+        return bundle;
+    return appimage::appImagePath(path);
+}
+
 static bool opensBundles(const DesktopEntry& entry)
 {
-    return !entry.hidden && !entry.bundle && !entry.exec.empty()
+    return !entry.hidden && !entry.isStandalone() && !entry.exec.empty()
             && std::find(entry.mimeTypes.begin(), entry.mimeTypes.end(), bundle::kType) != entry.mimeTypes.end();
 }
 
-static std::vector<DesktopEntry> scanBundles(const std::string& directory, const DesktopEntry& handler)
+static std::vector<DesktopEntry> scanBundles(const std::string& directory, const DesktopEntry& handler,
+                                             const std::string& language)
 {
-    std::vector<std::string> paths;
+    std::vector<std::string> bundlePaths;
+    std::vector<std::string> appImagePaths;
     std::error_code error;
     for (auto it = fs::directory_iterator(directory, fs::directory_options::skip_permission_denied, error);
          it != fs::directory_iterator(); it.increment(error)) {
         if (error)
             break;
-        if (!bundle::bundlePath(it->path().string()).empty() && it->is_directory(error))
-            paths.push_back(it->path().string());
+        const std::string path = it->path().string();
+        if (!bundle::bundlePath(path).empty() && it->is_directory(error))
+            bundlePaths.push_back(path);
+        else if (!appimage::appImagePath(path).empty() && it->is_regular_file(error))
+            appImagePaths.push_back(path);
     }
-    std::sort(paths.begin(), paths.end());
+    std::sort(bundlePaths.begin(), bundlePaths.end());
+    std::sort(appImagePaths.begin(), appImagePaths.end());
 
     std::vector<DesktopEntry> results;
-    for (const std::string& path : paths) {
+    for (const std::string& path : bundlePaths) {
         if (std::optional<DesktopEntry> entry = bundle::read(path, handler))
+            results.push_back(std::move(*entry));
+    }
+    for (const std::string& path : appImagePaths) {
+        if (std::optional<DesktopEntry> entry = appimage::read(path, language))
             results.push_back(std::move(*entry));
     }
     return results;
@@ -145,7 +163,7 @@ static std::vector<DesktopEntry> scan(const std::vector<std::string>& directorie
     const auto handler = std::find_if(results.begin(), results.end(), opensBundles);
     const DesktopEntry bundleHandler = handler != results.end() ? *handler : DesktopEntry();
     for (const std::string& directory : bundleDirectories) {
-        std::vector<DesktopEntry> bundles = scanBundles(directory, bundleHandler);
+        std::vector<DesktopEntry> bundles = scanBundles(directory, bundleHandler, language);
         std::move(bundles.begin(), bundles.end(), std::back_inserter(results));
     }
     return results;
@@ -390,8 +408,8 @@ std::shared_ptr<const DesktopEntry> ApplicationRegistry::byId(const std::string&
 {
     if (std::shared_ptr<const DesktopEntry> entry = installedById(id))
         return entry;
-    // A bundle's id is its path.
-    return id.starts_with('/') ? otherBundle(bundle::bundlePath(id)) : nullptr;
+    // A bundle or AppImage's id is its path.
+    return id.starts_with('/') ? otherBundle(standalonePath(id)) : nullptr;
 }
 
 std::shared_ptr<const DesktopEntry> ApplicationRegistry::installedById(const std::string& id) const
@@ -420,17 +438,19 @@ std::shared_ptr<const DesktopEntry> ApplicationRegistry::byPath(const std::strin
     const auto it = m_byPath.find(fs::absolute(path, error).lexically_normal().string());
     if (it != m_byPath.end())
         return it->second;
-    return otherBundle(bundle::bundlePath(path));
+    return otherBundle(standalonePath(path));
 }
 
 std::shared_ptr<const DesktopEntry> ApplicationRegistry::readBundle(const std::string& path) const
 {
-    const std::string bundlePath = bundle::bundlePath(path);
-    if (bundlePath.empty())
+    const std::string resolved = standalonePath(path);
+    if (resolved.empty())
         return nullptr;
-    if (const auto it = m_byPath.find(bundlePath); it != m_byPath.end())
+    if (const auto it = m_byPath.find(resolved); it != m_byPath.end())
         return it->second;
-    std::optional<DesktopEntry> entry = bundle::read(bundlePath, m_bundleHandler ? *m_bundleHandler : DesktopEntry());
+    std::optional<DesktopEntry> entry = !appimage::appImagePath(resolved).empty()
+            ? appimage::read(resolved, m_language)
+            : bundle::read(resolved, m_bundleHandler ? *m_bundleHandler : DesktopEntry());
     if (!entry)
         return nullptr;
     entry->noDisplay = true;
@@ -444,13 +464,15 @@ std::shared_ptr<const DesktopEntry> ApplicationRegistry::otherBundle(const std::
     if (const auto it = m_byPath.find(path); it != m_byPath.end())
         return it->second;
 
-    // A disk image may hang, so its bundles are never read on this thread.
+    // A disk image or AppImage may be slow to read, so never read on this thread.
     OtherBundle& other = m_otherBundles[path];
     if (!other.job.isPending() && (!other.read.isValid() || other.read.hasExpired(kOtherBundleRecheck))) {
         other.read.start();
         auto* self = const_cast<ApplicationRegistry*>(this);
-        other.job = runInThread([path, handler = m_bundleHandler ? *m_bundleHandler : DesktopEntry()] {
-            return bundle::read(path, handler);
+        const bool isAppImage = !appimage::appImagePath(path).empty();
+        other.job = runInThread([path, isAppImage, language = m_language,
+                                 handler = m_bundleHandler ? *m_bundleHandler : DesktopEntry()] {
+            return isAppImage ? appimage::read(path, language) : bundle::read(path, handler);
         },
                                 [self, path](std::optional<DesktopEntry> entry) {
                                     self->otherBundleRead(path, std::move(entry));
@@ -471,15 +493,29 @@ void ApplicationRegistry::otherBundleRead(const std::string& path, std::optional
             || (old && entry && old->name == entry->name && old->icon == entry->icon && old->exec == entry->exec);
     if (entry && !other.watch.isActive()) {
         // Made here once a read on a thread got through, so the folder answers.
-        other.watch = FileWatch::directory(
-                path,
-                [this, path](const std::string& name) {
-                    if (!name.empty() && name != "Contents")
-                        return;
-                    m_otherBundles[path].read.invalidate();
-                    otherBundle(path);
-                },
-                &m_loop);
+        if (entry->appImage) {
+            const fs::path filePath(path);
+            const std::string filename = filePath.filename().string();
+            other.watch = FileWatch::directory(
+                    filePath.parent_path().string(),
+                    [this, path, filename](const std::string& name) {
+                        if (!name.empty() && name != filename)
+                            return;
+                        m_otherBundles[path].read.invalidate();
+                        otherBundle(path);
+                    },
+                    &m_loop);
+        } else {
+            other.watch = FileWatch::directory(
+                    path,
+                    [this, path](const std::string& name) {
+                        if (!name.empty() && name != "Contents")
+                            return;
+                        m_otherBundles[path].read.invalidate();
+                        otherBundle(path);
+                    },
+                    &m_loop);
+        }
     } else if (!entry) {
         other.watch.reset();
     }
@@ -496,9 +532,11 @@ std::shared_ptr<const DesktopEntry> ApplicationRegistry::resolveWindow(const std
 {
     if (const std::string bundlePath = bundle::bundleOfProgram(executablePath); !bundlePath.empty())
         return byPath(bundlePath);
+    if (const std::string appImage = appimage::appImagePath(executablePath); !appImage.empty())
+        return byPath(appImage);
     if (appId.starts_with('/')) {
-        if (const std::string bundlePath = bundle::bundlePath(appId); !bundlePath.empty())
-            return byPath(bundlePath);
+        if (const std::string resolved = standalonePath(appId); !resolved.empty())
+            return byPath(resolved);
     }
 
     const std::string wantedAppId = normalized(appId);

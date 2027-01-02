@@ -1,6 +1,7 @@
 # The part of the toolkit that needs neither a display nor Skia, for
 # services and daemons as well as applications.
 set(CUTEFISH_TOOLKIT_BASE_PUBLIC_HEADERS
+    appimage.h
     application_bundle.h
     application_registry.h
     auto_reset.h
@@ -41,6 +42,7 @@ set(CUTEFISH_TOOLKIT_BASE_PUBLIC_HEADERS
 )
 
 add_library(cutefish-toolkit-base SHARED
+    appimage.cpp
     application_bundle.cpp
     application_registry.cpp
     collator.cpp
@@ -86,10 +88,13 @@ target_include_directories(cutefish-toolkit-base
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src>
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/cutefish-toolkit-base>
+    PRIVATE
+        ${Squashfs_INCLUDE_DIRS}
 )
 
 target_compile_definitions(cutefish-toolkit-base PRIVATE
     CUTEFISH_LOCALE_DIR="${CMAKE_INSTALL_FULL_LOCALEDIR}"
+    CUTEFISH_SQUASHFS_LIBRARY="${CUTEFISH_SQUASHFS_SONAME}"
 )
 
 target_link_libraries(cutefish-toolkit-base
@@ -97,6 +102,7 @@ target_link_libraries(cutefish-toolkit-base
         PkgConfig::Icu
         PkgConfig::Systemd
         Threads::Threads
+        ${CMAKE_DL_LIBS}
 )
 
 install(TARGETS cutefish-toolkit-base EXPORT CutefishToolkitTargets
