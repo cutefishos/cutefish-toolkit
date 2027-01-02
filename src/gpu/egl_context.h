@@ -19,6 +19,7 @@ struct wl_egl_window;
 
 namespace cutefish::base {
 class EventLoop;
+class LoopHandle;
 }
 
 namespace cutefish::ui::gpu {
@@ -34,7 +35,7 @@ public:
     // Loads the driver and probes it on a thread of its own while the caller
     // goes on; the first call that needs the context waits for it there, and
     // exits the process when there is none.
-    static std::unique_ptr<EglContext> createInBackground(wl_display* display);
+    static std::unique_ptr<EglContext> createInBackground(wl_display* display, base::LoopHandle loop);
     // A GLES 3 context, or a GLES 2 one where the driver has no GLES 3, with
     // the config and the version it was made for.
     static EGLContext createNewestContext(EGLDisplay display, EGLint surfaceType, EGLConfig* config,

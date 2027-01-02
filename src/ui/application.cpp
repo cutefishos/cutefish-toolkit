@@ -76,7 +76,7 @@ Application::Application(int argc, char** argv, Platform platform)
         if (!m_connection)
             std::exit(1);
         if (!s_deferredGpu)
-            m_gpu = gpu::EglContext::createInBackground(m_connection->display());
+            m_gpu = gpu::EglContext::createInBackground(m_connection->display(), m_loop->handle());
         m_connection->onOutputsChanged = [this] {
             screensChanged();
         };
@@ -154,7 +154,7 @@ bool Application::outputScaleComposition()
 gpu::EglContext& Application::gpu() const
 {
     if (!m_gpu)
-        m_gpu = gpu::EglContext::createInBackground(m_connection->display());
+        m_gpu = gpu::EglContext::createInBackground(m_connection->display(), m_loop->handle());
     return *m_gpu;
 }
 

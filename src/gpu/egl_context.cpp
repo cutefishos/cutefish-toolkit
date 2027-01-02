@@ -86,16 +86,19 @@ std::unique_ptr<EglContext> EglContext::create(wl_display* display)
     return context;
 }
 
-std::unique_ptr<EglContext> EglContext::createInBackground(wl_display* display)
+std::unique_ptr<EglContext> EglContext::createInBackground(wl_display* display, base::LoopHandle loop)
 {
     std::unique_ptr<EglContext> context(new EglContext);
     EglContext* self = context.get();
-    self->m_initializer = std::thread([self, display] {
+    self->m_initializer = std::thread([self, display, loop = std::move(loop)] {
         self->m_initialized = self->initialize(display);
         // The context is made current again on the thread that draws.
         if (self->m_initialized)
             eglMakeCurrent(self->m_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglReleaseThread();
+        // The driver's reads queue events for the loop's thread, which may
+        // already sleep: wake it to dispatch them.
+        loop.post([] {});
     });
     return context;
 }
